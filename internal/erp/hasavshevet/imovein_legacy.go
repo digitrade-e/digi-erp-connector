@@ -285,6 +285,16 @@ func ValidateLegacyFit(req OrderRequest) error {
 			return &FieldError{Field: lineNoteField(i), Reason: "the legacy IMOVEIN layout has no field 71 (פרטים בתנועה); a line note cannot be written"}
 		}
 	}
+	// The line's warehouse (DIG-1741) goes to field 72, which the legacy
+	// layout does not carry either: one equal to the document's warehouse
+	// (field 12) loses nothing and is accepted; any other is refused, never
+	// dropped (the line would leave the wrong warehouse).
+	for i, d := range req.Details {
+		if d.Warehouse != 0 && d.Warehouse != h.WareHouse {
+			return &FieldError{Field: lineWarehouseField(i), Reason: fmt.Sprintf(
+				"the legacy IMOVEIN layout has no field 72 (מחסן בתנועה); a line can only take the document's warehouse (%d)", h.WareHouse)}
+		}
+	}
 	for i, m := range moves {
 		for _, c := range []struct {
 			name string

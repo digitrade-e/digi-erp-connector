@@ -86,6 +86,8 @@ HTTP POST /api/sendOrder
 | line22   | ItemKey / SKU      | 20    | **Required**                          |
 | line23   | Quantity           | 10    | **Required, must not be zero**        |
 | line24   | Price              | 10    | originalPrice from request            |
+| line71   | Move details       | 20    | `details[i].note` (DIG-1551), else blank |
+| line72   | Move warehouse     | 9     | `details[i].warehouse` (DIG-1741), else blank = line12 |
 | line63   | (unused)           | 0     | Skipped per Hasavshevet docs          |
 | line87   | Allocation number  | 250   | Written as empty; Hasavshevet fills   |
 
@@ -216,6 +218,42 @@ goldens' bytes and hashes as before (omitempty, the DIG-1291 index).
   character is one Windows-1255 byte. Only spaces is refused too.
 - `sendOrderFormat: legacy` has no field 71 (width 0): any note is refused there
   (`ValidateLegacyFit`), never dropped.
+
+### Line warehouses (DIG-1741)
+
+Each line of `details` may carry its own `warehouse`: the warehouse that line is
+taken from, written to IMOVEIN **line72, מחסן בתנועה** (9 digits) of that line's
+record. One document can then take its lines from several warehouses (Groopy: by
+the item's product line, 3 / 19 / 34).
+
+| Request field | IMOVEIN | Accepted | Absent / `null` |
+|---|---|---|---|
+| `details[i].warehouse` | line72, 9 digits | whole number 1-999 999 999, a JSON number or a string | blank: the line takes the document's warehouse |
+
+- **The fallback order** is Hashavshevet's own: a blank line72 means the
+  document's warehouse, line12, which is still the order-level `warehouse`, else
+  `1` (DIG-1295). A line without a warehouse is therefore written exactly as before.
+- **Why line72 and not line12 on that row:** line12 (מחסן) is a header field. It
+  is repeated on every row of one document and read as the document's warehouse,
+  so a different value per row would not say "this line's warehouse". line72 is
+  the per-move warehouse the official layout carries for exactly this. The
+  document's line12 is unchanged.
+- **Validation** is the order-level `warehouse`'s: `0`, a sign, a fraction, text or
+  more than nine digits is `400 VALIDATION_ERROR`, `details.field`
+  `details[<i>]/warehouse`, before a number is reserved; the writer checks again
+  for every other caller (`ValidateLineWarehouses`, `line_warehouse.go`).
+- **Idempotency:** `OrderLineItem.Warehouse` is `omitempty`, so a request with no
+  line warehouses hashes as before (the DIG-1291 index); adding one changes the
+  hash like any other change of the order.
+- **Legacy layout:** `sendOrderFormat: legacy` has no field 72 (width 0). A line
+  warehouse equal to the document's warehouse loses nothing and is accepted; any
+  other is refused (`ValidateLegacyFit`), never dropped: the line would otherwise
+  leave from the wrong warehouse.
+- An older connector ignores `details[i].warehouse` silently: every line takes the
+  document's warehouse.
+- **To prove on the first test order:** Hashavshevet imports one document whose
+  lines carry different line72 values, and each move's warehouse (`StockMoves`)
+  is the line's.
 
 ### The legacy layout (DIG-1297) — `sendOrderFormat: legacy`
 

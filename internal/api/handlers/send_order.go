@@ -157,7 +157,14 @@ func newSendOrderHandler(queue *hasavshevet.OrderQueue, ordersConfigured bool, v
 
 		// Map DTO → internal request
 		details := make([]hasavshevet.OrderLineItem, 0, len(req.Details))
-		for _, d := range req.Details {
+		for i, d := range req.Details {
+			// The line's warehouse (DIG-1741): parsed like the order-level
+			// one (wholeNumber), before anything is reserved.
+			var lineWarehouse int
+			if fe := parseWholeNumber("details["+itoa(i)+"]/warehouse", d.Warehouse, &lineWarehouse); fe != nil {
+				respond.Error(w, http.StatusBadRequest, fe.Error(), "VALIDATION_ERROR", map[string]any{"field": fe.Field})
+				return
+			}
 			var packs float64
 			if d.Packs != nil {
 				packs = *d.Packs
@@ -172,12 +179,17 @@ func newSendOrderHandler(queue *hasavshevet.OrderQueue, ordersConfigured bool, v
 				TotalPrice:    *d.TotalPrice,
 				Discount:      *d.Discount,
 				Note:          d.Note,
+				Warehouse:     lineWarehouse,
 			})
 		}
 
 		// Line notes (DIG-1551): checked before anything is reserved, so one
 		// that does not fit field 71 is a 400 and never a number given away.
-		if err := hasavshevet.ValidateLineNotes(details); err != nil {
+		err := hasavshevet.ValidateLineNotes(details)
+		if err == nil {
+			err = hasavshevet.ValidateLineWarehouses(details)
+		}
+		if err != nil {
 			var fe *hasavshevet.FieldError
 			if errors.As(err, &fe) {
 				respond.Error(w, http.StatusBadRequest, fe.Error(), "VALIDATION_ERROR", map[string]any{"field": fe.Field})
@@ -348,18 +360,7 @@ func parseTemporary(raw json.RawMessage) (temporary, ok bool) {
 // — another kind of value, a sign, a fraction where a whole number belongs —
 // fails the digit checks and is refused with the field's name.
 func applyDocumentFields(orderReq *hasavshevet.OrderRequest, req dto.SendOrderRequest) *hasavshevet.FieldError {
-	wholeNumber := func(field string, raw json.RawMessage, dst *int) *hasavshevet.FieldError {
-		s, given := wireNumberText(raw)
-		if !given {
-			return nil
-		}
-		n, err := strconv.Atoi(s)
-		if !asciiDigits(s) || err != nil || n == 0 { // 0 would read as "absent"
-			return &hasavshevet.FieldError{Field: field, Reason: "must be a positive whole number"}
-		}
-		*dst = n
-		return nil
-	}
+	wholeNumber := parseWholeNumber
 	if fe := wholeNumber("documentId", req.DocumentID, &orderReq.DocumentID); fe != nil {
 		return fe
 	}
@@ -390,6 +391,23 @@ func applyDocumentFields(orderReq *hasavshevet.OrderRequest, req dto.SendOrderRe
 		}
 		return &hasavshevet.FieldError{Field: "body", Reason: err.Error()}
 	}
+	return nil
+}
+
+// parseWholeNumber reads an optional positive whole number (a JSON number or
+// a string of ASCII digits) into dst. Absent and null leave dst alone; a sign,
+// a fraction, 0 (it would read as "absent") or any other value is a
+// *FieldError naming field.
+func parseWholeNumber(field string, raw json.RawMessage, dst *int) *hasavshevet.FieldError {
+	s, given := wireNumberText(raw)
+	if !given {
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if !asciiDigits(s) || err != nil || n == 0 {
+		return &hasavshevet.FieldError{Field: field, Reason: "must be a positive whole number"}
+	}
+	*dst = n
 	return nil
 }
 

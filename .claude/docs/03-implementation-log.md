@@ -466,3 +466,18 @@ Branch `feat/v1.0.32-followups` from v1.0.31 (775d937); a security review comes 
   converted. Why: operators of Hashavshevet's importer report that a line break or a special character in a free text
   breaks its BAT run (Digitrade, 2026-11-26). v1.0.43 converted line breaks to ". " and dropped quotes; no tenant had
   sent a note yet, so nothing changes for anyone.
+
+## 2026-11-30: DIG-1741, a warehouse per order line → IMOVEIN line72
+
+- `details[i].warehouse` on `POST /api/sendOrder` (and v2) is written to IMOVEIN **line72, מחסן בתנועה** (9 digits)
+  of that line's record (`hasavshevet/line_warehouse.go`, `stockMove.WareHouse`). First caller: Groopy, whose agent
+  orders take each item from its product line's warehouse (3 / 19 / 34).
+- line72, not line12: line12 is the document's warehouse (a header field repeated on every row); line72 is the
+  move's. A blank line72 is the document's warehouse, so the fallback (order-level `warehouse`, else 1) is
+  Hashavshevet's own and a line without one is written as before.
+- Parsed like the order-level `warehouse` (`parseWholeNumber`, shared now); refused with `details[i]/warehouse` before
+  a number is reserved and again by the writer (`ValidateLineWarehouses`).
+- Legacy layout (no field 72): a line warehouse equal to the document's is accepted, any other refused.
+- `OrderLineItem.Warehouse` is `omitempty`: no line warehouses = the goldens' bytes and the same request hash.
+- Tests: `hasavshevet/line_warehouse_test.go`, `handlers/send_order_line_warehouse_test.go`.
+
