@@ -1,8 +1,10 @@
 package files
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestResolveFilePath(t *testing.T) {
@@ -74,5 +76,51 @@ func TestResolveFilePathAcceptsNonCanonicalFolderInput(t *testing.T) {
 	}
 	if !pathEqual(fromRaw, fromCanonical) {
 		t.Errorf("same folder in two forms resolved differently: %s vs %s", fromRaw, fromCanonical)
+	}
+}
+
+// DIG-1727: ListFileEntries lists exactly what ListFiles lists, in the same
+// order, with each file's size and modification time.
+func TestListFileEntries_MatchesListFiles(t *testing.T) {
+	dir := t.TempDir()
+	mod := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	for name, body := range map[string]string{"b.jpg": "12345", "a.png": "1", "c (2).jpg": ""} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "a-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	names, err := ListFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ListFileEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != len(names) {
+		t.Fatalf("entries %d, names %d", len(entries), len(names))
+	}
+	sizes := map[string]int64{"b.jpg": 5, "a.png": 1, "c (2).jpg": 0}
+	for i, e := range entries {
+		if e.Name != names[i] {
+			t.Errorf("entry %d = %q, ListFiles has %q", i, e.Name, names[i])
+		}
+		if !e.HasInfo || e.Size != sizes[e.Name] || !e.ModTime.Equal(mod) {
+			t.Errorf("entry %q = %+v, want size %d mod %v", e.Name, e, sizes[e.Name], mod)
+		}
+	}
+}
+
+func TestListFileEntries_MissingFolder(t *testing.T) {
+	if _, err := ListFileEntries(filepath.Join(t.TempDir(), "gone")); err == nil {
+		t.Fatal("expected an error for a missing folder")
 	}
 }
