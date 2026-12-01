@@ -30,8 +30,9 @@ func TestCheckImportUser(t *testing.T) {
 		"not found":        {nil, ImportUserNotFound, "קוד עובד לא קיים"},
 		"other user kind":  {[]importUserRow{{UseFID: 59, UsSCreat: 5, UssSort: 1, DataImport: 1}}, ImportUserRefused, "UsSCreat 5"},
 		"no permission":    {[]importUserRow{{UseFID: 59, UsSCreat: 1, UssSort: 1}}, ImportUserRefused, "לייבא"},
-		"not active":       {[]importUserRow{{UseFID: 59, NotActive: 1, UsSCreat: 1, UssSort: 1, DataImport: 1}}, ImportUserRefused, "NotActive"},
-		"ambiguous":        {[]importUserRow{good, {UseFID: 60, UsSCreat: 1, UssSort: 1, DataImport: 1}}, ImportUserRefused, "2 Users rows"},
+		// NotActive is reported, never refused: no import script reads it (GROOPY's user 59 has it set and imports)
+		"not active": {[]importUserRow{{UseFID: 59, NotActive: 1, UsSCreat: 1, UssSort: 1, DataImport: 1}}, ImportUserOK, ""},
+		"ambiguous":  {[]importUserRow{good, {UseFID: 60, UsSCreat: 1, UssSort: 1, DataImport: 1}}, ImportUserRefused, "2 Users rows"},
 	} {
 		f := &fakeImportUsers{rows: c.rows}
 		got, err := CheckImportUser(context.Background(), f, "דיגיטרייד")
