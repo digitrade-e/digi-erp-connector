@@ -690,7 +690,7 @@ No path is taken from the caller.
 
 - **The user is the `LoginName`**, never the `UseFID` Masofon2's screen suggests: a run looks it up by login
   (`Users.hds GetUserID_Param`: `LOGINNAME` and `USSCREAT = CompanyDefenitions.USSSORT`) and needs
-  `GeneralPermissions.DataImport` or `Supervisor`. The command asks the company database with the connector's
+  `GeneralPermissions.DataImport` or `Users.Supervisor`. The command asks the company database with the connector's
   read-only login first and refuses anything but `ok` (`import_user_refused`, `import_user_unchecked`). No password:
   a run uses none. `state {"importUser":"<login>"}` asks the same alone (`importUser: {result, useFid, matches,
   active, sameUserKind, canImport, reasons}`; `result` ok / not_found / refused / invalid / unchecked).

@@ -11,8 +11,9 @@ import (
 // as a LoginName and refuses the whole file unless
 //   - Users.hds GetUserID_Param finds it: [LOGINNAME] = login AND [USSCREAT] =
 //     CompanyDefenitions.USSSORT ("ERROR קוד עובד לא קיים"), and
-//   - CanImportData_Param: GeneralPermissions.DataImport + Supervisor > 0 for
-//     its UseFID ("ERROR לעובד אין הרשאות לייבא נתונים").
+//   - CanImportData_Param: GeneralPermissions.DataImport + Users.Supervisor > 0
+//     for its UseFID ("DataImport + Supervisor from GeneralPermissions,users":
+//     Supervisor is Users' column — Users.hds reads [Users]Supervisor; GeneralPermissions has none) ("ERROR לעובד אין הרשאות לייבא נתונים").
 // The password is never used by a run, so it is never asked for here.
 
 // Import-user verdicts.
@@ -67,17 +68,7 @@ type sqlImportUsers struct {
 }
 
 func (r sqlImportUsers) importUserRows(ctx context.Context, login string) ([]importUserRow, error) {
-	// Each column cast on its own: the scripts add DataImport and Supervisor,
-	// so neither is a bit, but nothing here relies on their exact type.
-	q := fmt.Sprintf(`SELECT TOP (%d) CAST(u.UseFID AS bigint),
-  CAST(ISNULL(u.NotActive, 0) AS bigint), CAST(ISNULL(u.UsSCreat, 0) AS bigint),
-  CAST(ISNULL(cd.UssSort, 0) AS bigint),
-  CAST(ISNULL(gp.DataImport, 0) AS bigint), CAST(ISNULL(gp.Supervisor, 0) AS bigint)
-FROM [%s].[dbo].[Users] u
-OUTER APPLY (SELECT TOP (1) UssSort FROM [%s].[dbo].[CompanyDefenitions]) cd
-LEFT JOIN [%s].[dbo].[GeneralPermissions] gp ON gp.UseFID = u.UseFID
-WHERE u.LoginName = @login
-ORDER BY u.UseFID`, maxImportUserRows, r.dbName, r.dbName, r.dbName)
+	q := importUsersQuery(r.dbName)
 	rows, err := r.db.QueryContext(ctx, q, sql.Named("login", login))
 	if err != nil {
 		return nil, err
@@ -92,6 +83,22 @@ ORDER BY u.UseFID`, maxImportUserRows, r.dbName, r.dbName, r.dbName)
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// importUsersQuery reads one login's Users rows with the company's UssSort and
+// the user's DataImport. Supervisor is Users' own column (GeneralPermissions
+// has none: naming it there fails the whole read). Each column is cast on its
+// own: nothing relies on its exact type.
+func importUsersQuery(dbName string) string {
+	return fmt.Sprintf(`SELECT TOP (%d) CAST(u.UseFID AS bigint),
+  CAST(ISNULL(u.NotActive, 0) AS bigint), CAST(ISNULL(u.UsSCreat, 0) AS bigint),
+  CAST(ISNULL(cd.UssSort, 0) AS bigint),
+  CAST(ISNULL(gp.DataImport, 0) AS bigint), CAST(ISNULL(u.Supervisor, 0) AS bigint)
+FROM [%s].[dbo].[Users] u
+OUTER APPLY (SELECT TOP (1) UssSort FROM [%s].[dbo].[CompanyDefenitions]) cd
+LEFT JOIN [%s].[dbo].[GeneralPermissions] gp ON gp.UseFID = u.UseFID
+WHERE u.LoginName = @login
+ORDER BY u.UseFID`, maxImportUserRows, dbName, dbName, dbName)
 }
 
 // CheckImportUser judges login as a profile's user. A read error is
@@ -130,7 +137,7 @@ func judgeImportUser(out ImportUser, rows []importUserRow) ImportUser {
 		out.Reasons = append(out.Reasons, fmt.Sprintf("UsSCreat %d differs from CompanyDefenitions.UssSort %d: a run would not find the user (קוד עובד לא קיים)", u.UsSCreat, u.UssSort))
 	}
 	if !out.CanImport {
-		out.Reasons = append(out.Reasons, "neither DataImport nor Supervisor is set in GeneralPermissions: a run would refuse the file (לעובד אין הרשאות לייבא נתונים)")
+		out.Reasons = append(out.Reasons, "neither GeneralPermissions.DataImport nor Users.Supervisor is set: a run would refuse the file (לעובד אין הרשאות לייבא נתונים)")
 	}
 	if !out.Active {
 		out.Reasons = append(out.Reasons, "the user is marked NotActive")
