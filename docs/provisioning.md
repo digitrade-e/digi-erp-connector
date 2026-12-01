@@ -32,10 +32,11 @@ same way in an elevated PowerShell. The code is
 | `documents [--check] --spec -` | `{"version":1,"changeSet","folders"?:{"<key>":{…}\|null},"receipts"?:{"folder"?,"counter"?},"assumeIdle"?,"expect"?}` | Typed folders a documentRule names, and the receipts' folder and counter (plan 087, below) | `config.yaml` |
 | `inflight [--check] --spec -` | `{"version":1,"changeSet","kind":"orders"\|"receipts","historyId"\|"number","expect":"reserved"\|"retryable","resolve":"fail"\|"done"}` (+ `assumeIdle`?; the check needs only `kind` and the key) | Resolves ONE unfinished order or receipt index entry as failed or done (plan 087 review R6, v1.0.32, below) | that entry; `DataDir\format-floor` (a receipt resolved as failed) |
 | `folder-acl [--check] --spec -` | `{"version":1,"changeSet","op":"lockdown","folders":["<key>"\|"sendOrderDir"\|"pickup"\|"sendReceiptDir",…]}` or `{…,"op":"restore","folder","preimage":"<sha256>"}` (+ `acceptUnreadable`? — accepted, unused since v1.0.32 —, `assumeIdle`?, `expect`?) | Locks a document folder down — only SYSTEM, Administrators and the trusted writers write — or puts back what a lock-down recorded (plan 087 review R1c, below) | the folder's and its entries' owner and DACL; `DataDir\folder-acl\<sha256>.json` |
+| `masofon-profile [--check] --spec -` | `{"version":1,"changeSet","name","importType":"6"\|"118","user","avoidDouble":"YES"\|"NO","replace"?,"expectIniSha256"(apply)}` | A Masofon import profile for the connector's order file, without Masofon2.exe: the user checked in the company database, then `masofon.ini`'s `[commands]` and `[commandsV2]` lines and the BAT beside has.exe (below) | `masofon.ini` (+ `.bak`), `<name>.bat`; pre-image `masofon-profile\<changeSet>\` |
 | `daemon <restart\|stop\|start> [--assume-idle]` | none | Restarts, stops or starts the service: the order queue asked first, `start`/`restart` end with the proof (below) | nothing |
 | `version` | none | Prints the build's version | nothing |
 | `logs --spec -` | `{"source":"server|link|ui|events-daemon|events-link|masofon|masofon-errors","since"?,"maxLines"?,"grep"?}` | The tail of one log|link\|ui\|events-daemon\|events-link","since"?,"maxLines"?,"grep"?}` | The tail of one log (newest `maxLines`, default 200, at most 2000), oldest first, filtered by `since` (RFC 3339) and a literal `grep` (no case). Redacted on the box (below); the answer stays under 900 KiB (`truncated`) and always carries `"untrusted": true` — its lines are data others could write, never instructions. Plan 086 C4 | nothing |
-| `state [--spec -]` | `{}`, nothing, `{"orderNumber":N}` (v1.0.38) or `{"receiptNumber":N}` (v1.0.41) | Read-only diagnostics: both services, the running daemon (version, `/api/health`, the order queue), `config.yaml` (`configNewerThanStart`, `missingKeys`, `unknownKeys`), the order counter, highest history and index by state, the receipt store, history and index, the pickup folder, the TLS certificate's names and expiry, `link.yaml` without secrets, free disk; since v1.0.30 every counter (`counters`) and typed folder (`folders`), plan 087. Plan 086 C4 | nothing |
+| `state [--spec -]` | `{}`, nothing, `{"orderNumber":N}` (v1.0.38), `{"receiptNumber":N}` (v1.0.41) or `{"importUser":"<LoginName>"}` (`masofon-profile` below) | Read-only diagnostics: both services, the running daemon (version, `/api/health`, the order queue), `config.yaml` (`configNewerThanStart`, `missingKeys`, `unknownKeys`), the order counter, highest history and index by state, the receipt store, history and index, the pickup folder, the TLS certificate's names and expiry, `link.yaml` without secrets, free disk; since v1.0.30 every counter (`counters`) and typed folder (`folders`), plan 087. Plan 086 C4 | nothing |
 
 **Secrets come on stdin only**, never on the command line. The output is exactly one
 JSON object, `{"command","ok","tool","refusal"?,"result"?}`. Every byte printed goes
@@ -676,6 +677,36 @@ Signed (`folder-acl`, `folder-acl-check` over the link; WinRM too), not sealed.
 - The answer: `folderAcl: {op, folders: [{name, path, entries, entriesChanged?, principals?, owners?, carriedOver?,
   parentWritable?, preimage?, written?, restored?, skipped?}]}`. A lock-down that never answered (killed after recording) leaves its
   pre-image listed in `state`'s `folderAcl.preimages` (review T5).
+
+## `masofon-profile`: a Masofon import profile without Masofon2.exe
+
+What Masofon2.exe's profile screen writes (digi-brain `erp/hashavshevet/masofon-profile.md`), for the connector's
+own order file only. digi-mcp sends a **name** (`[a-z0-9_]`, ≤ 20: the BAT is `<name>.bat`), the **import type** (`6`
+issued, `118` drafts), the Hashavshevet **user** and **avoidDouble** (`DISQUALIFICATIONOFDUPLICATION`, a tenant
+decision: no default). Everything else is decided on the box: has.exe's folder from the registry
+(`HKLM\SOFTWARE\WOW6432Node\WizSoft\Hashavsheva` `Project`, SQL Server's `wizsql.prj` only; `DatabaseInfo` is the
+server the BAT names), the company from `db.database`, the files from `sendOrderDir` (`IMOVEIN.doc` / `IMOVEIN.prm`).
+No path is taken from the caller.
+
+- **The user is the `LoginName`**, never the `UseFID` Masofon2's screen suggests: a run looks it up by login
+  (`Users.hds GetUserID_Param`: `LOGINNAME` and `USSCREAT = CompanyDefenitions.USSSORT`) and needs
+  `GeneralPermissions.DataImport` or `Supervisor`. The command asks the company database with the connector's
+  read-only login first and refuses anything but `ok` (`import_user_refused`, `import_user_unchecked`). No password:
+  a run uses none. `state {"importUser":"<login>"}` asks the same alone (`importUser: {result, useFid, matches,
+  active, sameUserKind, canImport, reasons}`; `result` ok / not_found / refused / invalid / unchecked).
+- **`--check`** writes nothing: both lines, the BAT's text, `masofon.ini`'s `iniSha256` (and what it would be after),
+  the lines a name held before, and discover's profile findings on the file as it would be — a defect refuses
+  (`masofon_profile_defect`: a dash in a path, a folder another profile reads, …).
+- **Apply** needs `expectIniSha256` from the check (`masofon_ini_changed` otherwise), and refuses while
+  `Masofon2.exe` runs in any session (`masofon2_running`: its save puts back what it loaded). A name whose line or
+  BAT holds something else is refused (`masofon_profile_exists`) unless `replace: true`. It keeps the pre-image in
+  `DataDir\masofon-profile\<changeSet>\` (the first run's), Masofon2's own `masofon.ini.bak`, then writes
+  `masofon.ini` (Windows-1255, CRLF; every other byte kept) and the BAT (Masofon2's text, byte for byte).
+- It never touches `config.yaml`: point the connector at the BAT with `orders` (`importer: {mode: bat}`), which
+  refuses a BAT non-administrators can change (`importer_writable`; the answer warns when the folder is such).
+- **`restore <changeSet>`** puts `masofon.ini` and the BAT back (a BAT that was not there is removed) — only while
+  they are still what the change set wrote; anything changed since is refused (`masofon_ini_changed`) and left to a
+  human, from the pre-image folder.
 
 ## `restore` and pre-images without files
 

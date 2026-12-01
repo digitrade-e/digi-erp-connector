@@ -5,6 +5,7 @@ package provision
 import (
 	"errors"
 
+	"github.com/digitrade-e/digi-erp-connector/internal/erp/hasavshevet"
 	"github.com/digitrade-e/digi-erp-connector/internal/platform/autostart"
 	"github.com/digitrade-e/digi-erp-connector/internal/platform/dataacl"
 	"github.com/digitrade-e/digi-erp-connector/internal/platform/paths"
@@ -55,6 +56,11 @@ func (otherSystem) FolderRules() FolderRules                   { return machineF
 func (otherSystem) ReparsePointOn(path string) (string, error) { return reparseAlong(path) }
 func (otherSystem) FinalPath(dir string) (string, error)       { return dataacl.FinalDirPath(dir) }
 func (otherSystem) FinalFilePath(path string) (string, error)  { return dataacl.FinalFilePath(path) }
+
+func (otherSystem) HashavshevetProject() (hasavshevet.MasofonBatProject, error) {
+	return hasavshevet.MasofonBatProject{}, errUnsupported
+}
+func (otherSystem) ProcessRunning(string) (bool, error) { return false, errUnsupported }
 
 func (otherSystem) PlanFolderLockdown(string, []string, map[string]bool, bool) (dataacl.LockdownPlan, error) {
 	return dataacl.LockdownPlan{}, errUnsupported

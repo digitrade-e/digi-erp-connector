@@ -100,6 +100,11 @@ func (s sqlDatabase) ReceiptImport(ctx context.Context, database string, number 
 	return hasavshevet.CheckReceiptImport(ctx, hasavshevet.SQLReceiptImports(s.conn, database), number, fileName, logDir, 0)
 }
 
+// ImportUser reads database with this login; database must have passed hasavshevet.IsSafeDBName.
+func (s sqlDatabase) ImportUser(ctx context.Context, database, login string) (hasavshevet.ImportUser, error) {
+	return hasavshevet.CheckImportUser(ctx, hasavshevet.SQLImportUsers(s.conn, database), login)
+}
+
 func (s sqlDatabase) EnsureProcedures(ctx context.Context) ([]hasavshevet.ProcedureResult, error) {
 	return hasavshevet.EnsureProcedures(ctx, s.conn)
 }

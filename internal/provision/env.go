@@ -78,6 +78,13 @@ type System interface {
 	FinalFilePath(path string) (string, error)
 	ApplyFolderLockdown(dir string, trusted []string, plan dataacl.LockdownPlan) (int, error)
 	RestoreFolderACL(dir string, entries []dataacl.FolderEntry) (restored, skipped int, err error)
+	// HashavshevetProject reads the registry's Project and DatabaseInfo
+	// (HKLM\SOFTWARE\WOW6432Node\WizSoft\Hashavsheva): what a Masofon BAT is
+	// built from, and has.exe's folder (the masofon-profile command).
+	HashavshevetProject() (hasavshevet.MasofonBatProject, error)
+	// ProcessRunning reports whether a process with that image file name
+	// (e.g. Masofon2.exe) runs in any session.
+	ProcessRunning(image string) (bool, error)
 }
 
 // Database is the SQL Server work provisioning does, as fixed operations.
@@ -97,6 +104,10 @@ type Database interface {
 	// ReceiptImport looks up what Hashavshevet did with one receipt's file in database (plan 096 phase 3):
 	// hasavshevet.CheckReceiptImport over its ImportLog and Stock, logDir the run-log folder ("" unknown).
 	ReceiptImport(ctx context.Context, database string, number int64, fileName, logDir string) (hasavshevet.ReceiptImport, error)
+	// ImportUser judges a Hashavshevet login as a Masofon profile's user in
+	// database (hasavshevet.CheckImportUser over Users, CompanyDefenitions and
+	// GeneralPermissions); database must have passed hasavshevet.IsSafeDBName.
+	ImportUser(ctx context.Context, database, login string) (hasavshevet.ImportUser, error)
 	Close() error
 }
 

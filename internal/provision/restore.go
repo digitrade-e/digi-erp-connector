@@ -59,6 +59,10 @@ func Restore(ctx context.Context, env Env, in RestoreInput) (*ApplyResult, error
 	}
 	dir := env.Sys.DataDir()
 	p, err := loadPreimage(preimageDir(dir, in.ChangeSet))
+	if errors.Is(err, os.ErrNotExist) && hasMasofonPreimage(dir, in.ChangeSet) {
+		// A masofon-profile change set: masofon.ini and the BAT, nothing the service reads.
+		return restoreMasofonProfile(env, in.ChangeSet)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return res, refuse(CodePreimageMissing, "discover lists the pre-images on this box (a run that changed nothing keeps none)",
 			"there is no pre-image for %s", in.ChangeSet)
