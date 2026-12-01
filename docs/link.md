@@ -231,6 +231,17 @@ URL loses its whole userinfo, an unescaped `@` in a password included.
 A release from v1.0.29 on lists its setup in `SHA256SUMS` (release-windows.yml); v1.0.29 is the last version that must
 be installed by hand on a v1.0.28 box.
 
+**What makes a release installable by digi-mcp (digi-mcp G-240, L138).** digi-mcp trusts a build only by the hash of
+each executable, from its compiled `internal/onprem/digests.toml` or from the release's `digi-mcp-pin.json`: that
+release's `SHA256SUMS` and feature list, signed by the team key. The release workflow publishes a `FEATURES` asset —
+this build's feature list (`internal/features`, printed by `cmd/connector-features`: what its provision.exe and link
+accept, by the names digi-mcp's kinds ask for) — and lists it in `SHA256SUMS`, so the signature covers it. It holds no
+team key: the team key's holder signs each release in a terminal, as the release notes say —
+`digi-mcp link pin <tag>`, then `gh release upload <tag> digi-mcp-pin.json -R digitrade-e/digi-erp-connector`. Until
+then digi-mcp refuses the build (`binary_unverified`, `not_a_release`) and names those two commands. A command or an
+input added without its feature fails the tests (`internal/link/features_test.go`, `internal/provision/features_test.go`);
+never rename or remove a feature a release shipped.
+
 **Open connector windows (from v1.0.31; digi-mcp G-143).** The setup runs as LocalSystem in session 0. A connector
 window open in someone's RDP session holds `digi-erp-connector.exe`, and Inno's `/CLOSEAPPLICATIONS` cannot close it:
 it closes only what the Restart Manager reports with no reboot reason, and a process in another Terminal Services

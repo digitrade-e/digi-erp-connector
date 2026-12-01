@@ -44,6 +44,8 @@ cmd/
   sap-price-check/      ← operator tool: the SAP engine against the prices SAP put
                           on a client's own UI-entered order lines (sap.Check);
                           read-only, counts only; never released
+  connector-features/   ← prints internal/features as the release's FEATURES asset
+                          (digi-mcp G-240); never released
 
 internal/
   api/
@@ -80,6 +82,8 @@ internal/
                           counters.go + document_rule.go = named counters and
                           the documentRule (plan 087)
   buildinfo/            ← Version, stamped by the release build (-X)
+  features/             ← the build's feature list, by digi-mcp's names (FEATURES;
+                          held to the link's commands and the inputs by tests)
   erp/sap/              ← SAP B1 price/stock: load.go reads (bound, NOLOCK),
                           pricing.go / stock.go decide (SAP's documented order;
                           pure, table-tested), check.go proves it on live data
@@ -268,7 +272,10 @@ unusable certificate serves nothing (review B1). On Windows `DaemonOwnerCheck` p
 `digi-erp-connectord` service's process owns (`internal/platform/tcptable`, shared with provision's discover) — never
 drop it: a port squatter otherwise receives erp-manager's `/auth/token` login. The link starts
 without config.yaml (a fresh install). release-windows.yml lists the setup in SHA256SUMS; the box refuses an upgrade
-without that line.
+without that line. It also publishes `FEATURES` (`internal/features` via `cmd/connector-features`), listed in SHA256SUMS,
+which the team key's holder signs with `digi-mcp link pin <tag>` (digi-mcp G-240; docs/link.md): **a new command or input
+the box accepts gets its feature in `internal/features` in the same PR** (the tests refuse a link command no feature
+claims, and a feature's input that is no field), never a rename or removal of a shipped name.
 
 ## Tests
 

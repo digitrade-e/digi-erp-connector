@@ -80,6 +80,12 @@ jobs:
           go build -trimpath -ldflags "-s -w $v" -o dist/bin/digi-erp-connector-provision.exe ./cmd/digi-erp-connector-provision
           go build -trimpath -ldflags "-s -w $v" -o dist/bin/digi-erp-connector-link.exe ./cmd/digi-erp-connector-link
           (cd dist/bin && sha256sum *.exe > ../SHA256SUMS)
+          # As in release-windows.yml: the feature list `digi-mcp link pin` signs, listed in SHA256SUMS (G-240).
+          go run ./cmd/connector-features > dist/FEATURES
+          if [ ! -s dist/FEATURES ] || grep -qvE '^[a-z][a-z0-9_]{0,39}$' dist/FEATURES; then
+            echo "dist/FEATURES is empty or holds a line that is not a feature name"; cat dist/FEATURES; exit 1
+          fi
+          (cd dist && sha256sum FEATURES >> SHA256SUMS)
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
@@ -108,4 +114,5 @@ jobs:
           path: |
             dist/digi-erp-connector-setup-*.exe
             dist/SHA256SUMS
+            dist/FEATURES
           retention-days: 14

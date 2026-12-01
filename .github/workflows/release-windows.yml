@@ -75,6 +75,15 @@ jobs:
           # release's SHA256SUMS (plan 068, lint L25); the link's `version` answer
           # is checked against the same file (plan 083 P3).
           (cd dist/bin && sha256sum digi-erp-connector.exe digi-erp-connectord.exe digi-erp-connector-provision.exe digi-erp-connector-link.exe > ../SHA256SUMS)
+          # The build's feature list (internal/features: what its provision.exe and link accept, by digi-mcp's names),
+          # listed in SHA256SUMS so the team key's signature over SHA256SUMS covers it too. `digi-mcp link pin <tag>`
+          # reads both and signs them (digi-mcp G-240, L138); this workflow holds no team key, so a release never
+          # vouches for itself.
+          go run ./cmd/connector-features > dist/FEATURES
+          if [ ! -s dist/FEATURES ] || grep -qvE '^[a-z][a-z0-9_]{0,39}$' dist/FEATURES; then
+            echo "dist/FEATURES is empty or holds a line that is not a feature name"; cat dist/FEATURES; exit 1
+          fi
+          (cd dist && sha256sum FEATURES >> SHA256SUMS)
 
       # The upgrade over the link runs this setup as LocalSystem (plan 086 review m11). Inno Setup 6.5.0 and later put
       # its temporary folder in the private C:\Windows\SystemTemp there (GetTempPath2), not the C:\Windows\Temp users
@@ -107,6 +116,8 @@ jobs:
           (cd dist && sha256sum digi-erp-connector-setup-*.exe >> SHA256SUMS)
           cat dist/SHA256SUMS
 
+      # The body is put before the generated notes. A release is installable by digi-mcp (connector_upgrade,
+      # connector_rollout, a box that runs it verified) once the team key's holder signs it: digi-mcp G-240, L138.
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -114,4 +125,14 @@ jobs:
           files: |
             dist/digi-erp-connector-setup-*.exe
             dist/SHA256SUMS
+            dist/FEATURES
           generate_release_notes: true
+          body: |
+            **Make this release installable by digi-mcp** — the team key's holder, in a terminal:
+
+            ```
+            digi-mcp link pin ${{ steps.version.outputs.tag }}
+            gh release upload ${{ steps.version.outputs.tag }} digi-mcp-pin.json -R ${{ github.repository }}
+            ```
+
+            `link pin` reads this release's `SHA256SUMS` and `FEATURES` (listed in `SHA256SUMS`), checks GitHub's digest of the setup, and signs them with the team key. This workflow holds no key: until `digi-mcp-pin.json` is uploaded, digi-mcp refuses this build and names these two commands.
