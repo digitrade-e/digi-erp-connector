@@ -760,6 +760,25 @@ checked; a database that cannot be read lets the order through.
 
 ---
 
+### A refusal that passes: run again, never overwritten
+
+Hashavshevet has no queue: every company's BAT is its own `has.exe`, and a run that finds another station issuing
+(the "Inv" semaphore, "תחנה אחרת מעדכנת קובץ הגדרות או מפיקה"), a second run of the BAT, a reduce or a deadlock imports
+nothing and leaves `IMOVEIN.doc` for "the next run" (outcome `retry`). The connector runs its BAT only when it sends
+an order, so before this the next order overwrote the waiting file and the refused order never reached Hashavshevet
+(digi-brain `reverse-engineering/hashavshevet/concurrency.md`).
+
+- **Run again in place.** A `retry` is run again after 5 s, 15 s and 30 s while `IMOVEIN.doc` is still there; the
+  worker holds the order meanwhile, so later orders wait in the connector's queue. The check's `attempts` says how
+  many runs it took.
+- **Never overwritten.** If it is still refused, the file stays and the worker remembers the order. The next order
+  runs it again first (the same three pauses); while it still waits, the next order is refused **retryable** with
+  nothing written (`ErrImportWaiting`, logged "order not written") — a resend later writes it.
+- Only `retry` is held back. A `refused`, `duplicate`, `not_run` or `unknown` file is overwritten as before (it would
+  never import, or nothing says why), with a warning naming the order whose history copy it is.
+- The memory is the worker's: after a restart a waiting file is overwritten with that warning. The waiting order's
+  stored check keeps its `retry`; the log line "run again before the next order" says how it ended.
+
 ## Observability
 
 Every `ProcessOrder` call emits structured log lines:

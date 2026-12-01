@@ -198,6 +198,7 @@ func batSender(t *testing.T, timeoutSeconds int, log importLogReader, bat func(c
 	s := NewSender(nil, cfg, NewOrderNumberStore(filepath.Join(dir, "lastOrderNumber.json")), noopLogger{})
 	s.runBat = bat
 	s.importLog = log
+	s.retryWait = func(context.Context, time.Duration) error { return nil } // import_retry.go: no real pauses in tests
 	return s, dir
 }
 

@@ -164,6 +164,12 @@ type Sender struct {
 	// precheck is a test seam for the order pre-check (precheck.go); nil =
 	// the configured database.
 	precheck precheckReader
+	// retryWait is a test seam for the pause before an import is run again
+	// (import_retry.go); nil = a timer.
+	retryWait func(ctx context.Context, d time.Duration) error
+	// waiting is the order whose IMOVEIN.doc a refused-but-passing import
+	// left in sendOrderDir: run again before the next order is written.
+	waiting *waitingImport
 }
 
 // importLogReader is the import log the confirmation reads: the test seam,
@@ -320,6 +326,19 @@ func (s *Sender) processOrder(ctx context.Context, req OrderRequest, orderNum in
 
 	// 6. Ensure output directories exist
 	dir := s.cfg.SendOrderDir
+	bat, hasExe := strings.TrimSpace(s.cfg.HasBatFile), strings.TrimSpace(s.cfg.HasExePath)
+	if bat != "" || hasExe != "" {
+		// A file a refused-but-passing import left is run again first, and
+		// never overwritten while it still waits (import_retry.go).
+		if err := s.settleWaitingImport(ctx, dir, bat, hasExe); err != nil {
+			s.log.Error(fmt.Sprintf("order not written orderNumber=%d", orderNum), err)
+			return nil, notWritten(err)
+		}
+		if cur, err := os.ReadFile(filepath.Join(dir, "IMOVEIN.doc")); err == nil {
+			s.log.Warn(fmt.Sprintf("orderNumber=%d overwrites an IMOVEIN.doc nothing imported (order %d by its history copy; 0 = not found): its import was refused or not confirmed",
+				orderNum, historyOrderOf(dir, cur)))
+		}
+	}
 	historyDir := filepath.Join(dir, "history", fmt.Sprintf("%d", orderNum))
 	if err := os.MkdirAll(historyDir, 0o755); err != nil {
 		return nil, notWritten(fmt.Errorf("create history dir: %w", err))
@@ -363,73 +382,84 @@ func (s *Sender) processOrder(ctx context.Context, req OrderRequest, orderNum in
 	// reported on the result and never changing the order's outcome.
 	// hasImportTimeoutSeconds, when set, caps the run and kills its process
 	// tree when it passes.
-	bat, hasExe := strings.TrimSpace(s.cfg.HasBatFile), strings.TrimSpace(s.cfg.HasExePath)
 	var check *ImportCheck
 	if bat != "" || hasExe != "" {
-		logReader := s.importLogReader()
-		var mark int64
-		markErr := errors.New("no database to read the import log from")
-		if logReader != nil {
-			mctx, cancel := context.WithTimeout(ctx, importLogTimeout)
-			mark, markErr = logReader.mark(mctx)
-			cancel()
-			if markErr != nil {
-				s.log.Warn(fmt.Sprintf("import log not readable before the import orderNumber=%d: %v; the import will not be confirmed", orderNum, markErr))
-			}
-		}
-
-		runCtx, cancelRun := ctx, context.CancelFunc(func() {})
-		if t := s.cfg.OrderImportTimeout(); t > 0 {
-			runCtx, cancelRun = context.WithTimeout(ctx, t)
-		}
-		start := time.Now()
-		if bat != "" {
-			exitCode, output, execErr := s.batRunner()(runCtx, bat)
-			s.log.Info(fmt.Sprintf("digi.bat exit=%d durationMs=%d output=%q orderNumber=%d",
-				exitCode, time.Since(start).Milliseconds(), output, orderNum))
-			if execErr != nil || exitCode != 0 {
-				s.log.Error(fmt.Sprintf("digi.bat failed orderNumber=%d exit=%d", orderNum, exitCode), execErr)
-			}
-		} else {
-			exitCode, output, execErr := s.hasExeRunner()(runCtx, hasExe, s.cfg.HasParamFile, dir)
-			s.log.Info(fmt.Sprintf("has.exe exit=%d durationMs=%d output=%q orderNumber=%d",
-				exitCode, time.Since(start).Milliseconds(), output, orderNum))
-			if execErr != nil {
-				// Log but do not fail: files are written; import can be retried.
-				s.log.Error(fmt.Sprintf("has.exe failed orderNumber=%d", orderNum), execErr)
-			}
-		}
-		timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
-		cancelRun()
-		if timedOut {
-			s.log.Error(fmt.Sprintf("order importer stopped at hasImportTimeoutSeconds=%d orderNumber=%d: its process tree was killed; confirm the order in Hashavshevet before resending it",
-				s.cfg.HasImportTimeoutSeconds, orderNum), nil)
-		}
-
-		ourFile := filepath.Join(dir, "IMOVEIN.doc")
-		check = s.confirmImport(ctx, logReader, mark, markErr, ourFile, bat, orderNum, req.Asmahta2)
-		check.TimedOut = timedOut
-		if bat != "" {
-			if timedOut {
-				s.clearStoppedRunMarker(check, bat, start, orderNum)
-			}
-			s.attachRunLog(check, bat, ourFile, start, orderNum)
-		}
-		check.Outcome = importOutcome(check)
-		s.log.Info(fmt.Sprintf("import check orderNumber=%d outcome=%s result=%s logStatus=%q profile=%q stockIds=%v matchedBy=%q detail=%q",
-			orderNum, check.Outcome, check.Result, check.LogStatus, check.Profile, check.StockIDs, check.MatchedBy, check.Detail))
+		check = s.runImport(ctx, dir, bat, hasExe, orderNum, req.Asmahta2)
+		// A refusal that passes is run again in place (import_retry.go).
+		check = s.retryWhileTransient(ctx, check, dir, bat, hasExe, orderNum, req.Asmahta2)
 		// Only a real refusal of the order's own file is moved aside: never
 		// one that passes (retry), a duplicate (already imported) or an
 		// outcome nothing confirms (P14).
 		if s.cfg.HasMoveRefusedOrders && check.Outcome == OrderOutcomeRefused {
 			s.moveRefused(check, dir, orderNum)
 		}
+		s.noteWaiting(check, dir, orderNum, req.Asmahta2, docBytes)
 	}
 
 	s.log.Success(fmt.Sprintf("order complete orderNumber=%d files=%v", orderNum, writtenFiles))
 	res := orderResult(orderNum, writtenFiles, account)
 	res.Import = check
 	return res, nil
+}
+
+// runImport runs the order importer once for sendOrderDir\IMOVEIN.doc and
+// confirms the run: the import log's mark before it, the run (capped by
+// hasImportTimeoutSeconds), the import log and the run log's section after
+// it, the one outcome.
+func (s *Sender) runImport(ctx context.Context, dir, bat, hasExe string, orderNum int64, asmahta2 string) *ImportCheck {
+	logReader := s.importLogReader()
+	var mark int64
+	markErr := errors.New("no database to read the import log from")
+	if logReader != nil {
+		mctx, cancel := context.WithTimeout(ctx, importLogTimeout)
+		mark, markErr = logReader.mark(mctx)
+		cancel()
+		if markErr != nil {
+			s.log.Warn(fmt.Sprintf("import log not readable before the import orderNumber=%d: %v; the import will not be confirmed", orderNum, markErr))
+		}
+	}
+
+	runCtx, cancelRun := ctx, context.CancelFunc(func() {})
+	if t := s.cfg.OrderImportTimeout(); t > 0 {
+		runCtx, cancelRun = context.WithTimeout(ctx, t)
+	}
+	start := time.Now()
+	if bat != "" {
+		exitCode, output, execErr := s.batRunner()(runCtx, bat)
+		s.log.Info(fmt.Sprintf("digi.bat exit=%d durationMs=%d output=%q orderNumber=%d",
+			exitCode, time.Since(start).Milliseconds(), output, orderNum))
+		if execErr != nil || exitCode != 0 {
+			s.log.Error(fmt.Sprintf("digi.bat failed orderNumber=%d exit=%d", orderNum, exitCode), execErr)
+		}
+	} else {
+		exitCode, output, execErr := s.hasExeRunner()(runCtx, hasExe, s.cfg.HasParamFile, dir)
+		s.log.Info(fmt.Sprintf("has.exe exit=%d durationMs=%d output=%q orderNumber=%d",
+			exitCode, time.Since(start).Milliseconds(), output, orderNum))
+		if execErr != nil {
+			// Log but do not fail: files are written; import can be retried.
+			s.log.Error(fmt.Sprintf("has.exe failed orderNumber=%d", orderNum), execErr)
+		}
+	}
+	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
+	cancelRun()
+	if timedOut {
+		s.log.Error(fmt.Sprintf("order importer stopped at hasImportTimeoutSeconds=%d orderNumber=%d: its process tree was killed; confirm the order in Hashavshevet before resending it",
+			s.cfg.HasImportTimeoutSeconds, orderNum), nil)
+	}
+
+	ourFile := filepath.Join(dir, "IMOVEIN.doc")
+	check := s.confirmImport(ctx, logReader, mark, markErr, ourFile, bat, orderNum, asmahta2)
+	check.TimedOut = timedOut
+	if bat != "" {
+		if timedOut {
+			s.clearStoppedRunMarker(check, bat, start, orderNum)
+		}
+		s.attachRunLog(check, bat, ourFile, start, orderNum)
+	}
+	check.Outcome = importOutcome(check)
+	s.log.Info(fmt.Sprintf("import check orderNumber=%d outcome=%s result=%s logStatus=%q profile=%q stockIds=%v matchedBy=%q detail=%q",
+		orderNum, check.Outcome, check.Result, check.LogStatus, check.Profile, check.StockIDs, check.MatchedBy, check.Detail))
+	return check
 }
 
 // attachRunLog adds what the Masofon run logged about the order's own file

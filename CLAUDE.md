@@ -185,7 +185,9 @@ and `DataImpExpLogs\WizImportError*.log` lines of the run's window (a double cli
 is almost never in ImportLog. `importOutcome` gives the one verdict (`outcome`: imported / duplicate (`Stock.063`) /
 refused / retry / not_run / unknown, and `partial` when Masofon2's `[general] ImportWithErrors=YES` imported the good
 lines and dropped the refused ones — `ImportLog` logs it `partial`, the log ends "חלק מהרשומות לא נקלט בהצלחה"); only
-`refused` is moved aside. Read from afar (v1.0.38, `provision/logs_masofon.go`, `state_imports.go`): `logs` sources
+`refused` is moved aside. A `retry` (another station issuing, a second run, a deadlock) is run again in place
+(5/15/30 s, `import_retry.go`) and its file is never overwritten: the next order runs it again first and, while it
+still waits, is refused retryable with nothing written (`ErrImportWaiting`; docs § A refusal that passes). Read from afar (v1.0.38, `provision/logs_masofon.go`, `state_imports.go`): `logs` sources
 `masofon` (the connector's own BAT's run logs, where config.yaml / masofon.ini say — never a caller's path, never
 another BAT's) and `masofon-errors` (`DataImpExpLogs\WizImportError*.log`, other profiles' lines dropped), regular files
 only, tail-read, redacted like the connector's logs; `state` `imports` (counts by outcome, recent not imported,
