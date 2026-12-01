@@ -108,7 +108,11 @@ type ImportCheck struct {
 	// MovedTo is where a refused IMOVEIN.doc was moved (hasMoveRefusedOrders).
 	MovedTo string `json:"movedTo,omitempty"`
 	// TimedOut: the importer was stopped at hasImportTimeoutSeconds.
-	TimedOut  bool   `json:"timedOut,omitempty"`
+	TimedOut bool `json:"timedOut,omitempty"`
+	// Attempts is how many times the importer ran for the order's file when
+	// more than once: a refusal that passes (retry) is run again in place
+	// (import_retry.go). Absent = one run.
+	Attempts  int    `json:"attempts,omitempty"`
 	CheckedAt string `json:"checkedAt"`
 }
 
