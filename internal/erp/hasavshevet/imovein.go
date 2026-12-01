@@ -242,6 +242,7 @@ type stockMove struct {
 	DiscountPrc string
 	Unit        string
 	Details     string // line71 פרטים בתנועה: the line's note (DIG-1551), "" = blank
+	WareHouse   string // line72 מחסן בתנועה: the line's warehouse (DIG-1741), "" = blank = the document's
 }
 
 // generateDOC generates the IMOVEIN.doc binary content (Windows-1255 encoded).
@@ -333,8 +334,8 @@ func buildDOCRecord(h stockHeader, m stockMove) []byte {
 	buf.Write(w("", f["line68"]))
 	buf.Write(w("", f["line69"]))
 	buf.Write(w("", f["line70"]))
-	buf.Write(w(m.Details, f["line71"])) // פרטים בתנועה / the line's note (DIG-1551)
-	buf.Write(w("", f["line72"]))
+	buf.Write(w(m.Details, f["line71"]))   // פרטים בתנועה / the line's note (DIG-1551)
+	buf.Write(w(m.WareHouse, f["line72"])) // מחסן בתנועה / the line's warehouse (DIG-1741)
 	buf.Write(w("", f["line73"]))
 	buf.Write(w("", f["line74"]))
 	buf.Write(w("", f["line75"]))

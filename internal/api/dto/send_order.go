@@ -120,6 +120,11 @@ type SendOrderLineItem struct {
 	// most 20 characters as written. Optional: absent / "" leaves the field
 	// blank, as before; one that does not fit is a 400, never cut.
 	Note string `json:"note"`
+	// Warehouse (DIG-1741) is this line's own warehouse → IMOVEIN line72
+	// (מחסן בתנועה), a whole number 1-999999999 as a JSON number or string.
+	// Optional: absent / null leaves the field blank and the line takes the
+	// document's warehouse (the order-level `warehouse`, else 1), as before.
+	Warehouse json.RawMessage `json:"warehouse,omitempty"`
 }
 
 type SendOrderMeta struct {

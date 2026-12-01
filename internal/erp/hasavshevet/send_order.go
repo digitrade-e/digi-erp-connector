@@ -100,6 +100,11 @@ type OrderLineItem struct {
 	// omitempty keeps a request without notes hashing as it did before them
 	// (orderRequestHash, the DIG-1291 index).
 	Note string `json:",omitempty"`
+	// Warehouse (DIG-1741) is this line's own warehouse → IMOVEIN line72
+	// (מחסן בתנועה, 9 digits). 0 = none: the field stays blank and the line
+	// takes the document's warehouse (line12: the order-level warehouse, else
+	// 1), as before. omitempty keeps a request without it hashing as before.
+	Warehouse int `json:",omitempty"`
 }
 
 // OrderResult is returned by ProcessOrder on success.
@@ -752,6 +757,7 @@ func buildIMOVEIN(orderNum int64, account accountInfo, req OrderRequest, rate fl
 			DiscountPrc: fmt.Sprintf("%.2f", d.Discount),
 			Unit:        "יח'",
 			Details:     lineNoteValue(d.Note),
+			WareHouse:   lineWarehouseValue(d.Warehouse),
 		})
 	}
 
@@ -897,6 +903,9 @@ func validateOrderRequest(req OrderRequest) error {
 		return err
 	}
 	if err := ValidateLineNotes(req.Details); err != nil {
+		return err
+	}
+	if err := ValidateLineWarehouses(req.Details); err != nil {
 		return err
 	}
 
