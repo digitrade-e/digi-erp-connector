@@ -77,6 +77,8 @@ type MasofonProfileResult struct {
 	// Unchanged: the lines and the BAT already are exactly these; apply writes nothing.
 	Unchanged bool `json:"unchanged"`
 	Written   bool `json:"written"`
+	// PreimageCaptured: this run kept the change set's pre-image (its first run that wrote): restore <changeSet> undoes it.
+	PreimageCaptured bool `json:"preimageCaptured"`
 	// User is the login's check in the company database.
 	User *hasavshevet.ImportUser `json:"user,omitempty"`
 	// Findings are discover's profile checks on the file as it would be (non-defects; a defect refuses).
@@ -301,11 +303,13 @@ func ApplyMasofonProfile(ctx context.Context, env Env, in MasofonProfileInput, c
 	}
 
 	// Apply: the pre-image first (the first run's, never replaced), then Masofon2's .bak, then the files.
-	if err := keepMasofonPreimage(dataDir, in.ChangeSet, masofonManifest{ChangeSet: in.ChangeSet, Created: env.Now().UTC(),
+	captured, err := keepMasofonPreimage(dataDir, in.ChangeSet, masofonManifest{ChangeSet: in.ChangeSet, Created: env.Now().UTC(),
 		INI: iniPath, INIBefore: res.INISHA256, INIAfter: res.INISHA256After,
-		Bat: batPath, BatPresent: res.BatExisted, BatBefore: hashIf(res.BatExisted, batOld), BatAfter: res.BatSHA256After}, iniRaw, batOld); err != nil {
+		Bat: batPath, BatPresent: res.BatExisted, BatBefore: hashIf(res.BatExisted, batOld), BatAfter: res.BatSHA256After}, iniRaw, batOld)
+	if err != nil {
 		return res, refuse(CodeWriteFailed, "run it elevated (as an administrator)", "the pre-image could not be kept, so nothing was written: %v", err)
 	}
+	res.PreimageCaptured = captured
 	if err := atomicfile.Write(iniPath+".bak", iniRaw, 0o644); err != nil {
 		return res, refuse(CodeWriteFailed, "run it elevated (as an administrator)", "masofon.ini.bak could not be written, so nothing was changed: %v", err)
 	}
@@ -347,28 +351,45 @@ func readRegular(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// keepMasofonPreimage writes the change set's pre-image once: a re-run keeps the first run's.
-func keepMasofonPreimage(dataDir, changeSet string, m masofonManifest, ini, bat []byte) error {
+// keepMasofonPreimage writes the change set's pre-image once (captured true): a re-run keeps the first run's.
+func keepMasofonPreimage(dataDir, changeSet string, m masofonManifest, ini, bat []byte) (bool, error) {
 	dir := masofonProfileDir(dataDir, changeSet)
 	if _, err := os.Stat(filepath.Join(dir, masofonManifestFile)); err == nil {
-		return nil
+		return false, nil
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return false, err
 	}
 	if err := atomicfile.Write(filepath.Join(dir, masofonINIBefore), ini, 0o600); err != nil {
-		return err
+		return false, err
 	}
 	if m.BatPresent {
 		if err := atomicfile.Write(filepath.Join(dir, masofonBatBefore), bat, 0o600); err != nil {
-			return err
+			return false, err
 		}
 	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return err
+		return false, err
 	}
-	return atomicfile.Write(filepath.Join(dir, masofonManifestFile), b, 0o600) // last: a manifest means a whole pre-image
+	// last: a manifest means a whole pre-image
+	return true, atomicfile.Write(filepath.Join(dir, masofonManifestFile), b, 0o600)
+}
+
+// masofonPreimages lists the masofon-profile change sets whose pre-image is whole (a manifest), for discover's
+// preimages: restore <changeSet> takes them like any other.
+func masofonPreimages(dataDir string) []string {
+	entries, err := os.ReadDir(filepath.Join(dataDir, "masofon-profile"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() && changeSetRe.MatchString(e.Name()) && hasMasofonPreimage(dataDir, e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }
 
 // hasMasofonPreimage reports whether changeSet is a masofon-profile change set on this box.

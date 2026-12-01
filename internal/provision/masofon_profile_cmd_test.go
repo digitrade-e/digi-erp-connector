@@ -93,8 +93,11 @@ func TestMasofonProfile_CheckWritesNothingThenApplyWritesBoth(t *testing.T) {
 	}
 	in.ExpectINISHA256 = chk.INISHA256
 	res, err := ApplyMasofonProfile(context.Background(), env, in, false)
-	if err != nil || !res.Written {
+	if err != nil || !res.Written || !res.PreimageCaptured {
 		t.Fatalf("apply: %+v %v", res, err)
+	}
+	if got := masofonPreimages(sys.dir); len(got) != 1 || got[0] != in.ChangeSet {
+		t.Fatalf("discover's pre-images %v", got)
 	}
 	ini, _, err := hasavshevet.ReadMasofonINI(hash)
 	if err != nil {
