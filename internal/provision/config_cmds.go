@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/digitrade-e/digi-erp-connector/internal/api"
@@ -80,6 +81,18 @@ type OrdersInput struct {
 	AllowWritable bool    `json:"allowWritable,omitempty"`
 	AssumeIdle    bool    `json:"assumeIdle,omitempty"`
 	Expect        *Expect `json:"expect,omitempty"`
+	// EnsureFolders (v1.0.50, digi-mcp G-160) names this command's folders —
+	// sendOrderDir, pickup — created when missing: every missing level, each
+	// private from its first moment (owner Administrators, SYSTEM and
+	// Administrators only, nothing inherited); an existing one is left alone.
+	EnsureFolders []string `json:"ensureFolders,omitempty"`
+	// Lockdown (v1.0.50, digi-mcp G-160) names this command's folders —
+	// sendOrderDir, pickup — locked down as folder-acl's lockdown does, before
+	// they are bound, when others can write to them (instead of
+	// folder_writable); CarryOver is folder-acl's carryOver for them. Both
+	// are in the change set's pre-image: restore undoes them (orders_folders.go).
+	Lockdown  []string `json:"lockdown,omitempty"`
+	CarryOver bool     `json:"carryOver,omitempty"`
 }
 
 // DecodeReceipts and DecodeOrders read one JSON input, strictly like
@@ -171,8 +184,18 @@ func (in OrdersInput) Validate(linked bool, systemDirs []string) *Refusal {
 		return r
 	}
 	if in.SendOrderDir == nil && in.Importer == nil && in.SendOrderPickupDir == nil && in.SendOrderFormat == nil &&
-		in.HasImportTimeoutSeconds == nil && in.HasMoveRefusedOrders == nil && in.HasOrderPrecheck == nil && in.HasRunLogDir == nil {
+		in.HasImportTimeoutSeconds == nil && in.HasMoveRefusedOrders == nil && in.HasOrderPrecheck == nil && in.HasRunLogDir == nil &&
+		len(in.EnsureFolders) == 0 && len(in.Lockdown) == 0 {
 		return refuse(CodeSpecInvalid, "name at least one order setting", "the input changes nothing")
+	}
+	if r := validOrderFolders("ensureFolders", in.EnsureFolders); r != nil {
+		return r
+	}
+	if r := validOrderFolders("lockdown", in.Lockdown); r != nil {
+		return r
+	}
+	if in.CarryOver && len(in.Lockdown) == 0 {
+		return refuse(CodeSpecInvalid, "leave carryOver out, or name the folders to lock down", "carryOver is lockdown's")
 	}
 	paths := map[string]*string{"sendOrderDir": in.SendOrderDir, "sendOrderPickupDir": in.SendOrderPickupDir, "hasRunLogDir": in.HasRunLogDir}
 	for field, p := range paths {
@@ -343,7 +366,7 @@ func ApplyOrders(ctx context.Context, env Env, in OrdersInput, check bool) (*App
 		}
 		setTrimmed(&t.HasRunLogDir, in.HasRunLogDir)
 	}
-	err = a.runConfigChange(ctx, set, func() error { return a.checkOrders(in.AllowWritable) })
+	err = a.runConfigChange(ctx, set, func() error { return a.checkOrders(in) })
 	a.settle()
 	return res, err
 }
@@ -353,10 +376,21 @@ func ApplyOrders(ctx context.Context, env Env, in OrdersInput, check bool) (*App
 // administrators can write to (review M1; allowWritable, WinRM only):
 // sendOrderDir holds the order counter and the history the recovery reads,
 // and has.exe runs there.
-func (a *applier) checkOrders(allowWritable bool) error {
+func (a *applier) checkOrders(in OrdersInput) error {
 	a.s.ERP = string(a.tgt.ERP)
 	if r := a.s.validateOrders(); r != nil {
 		return r
+	}
+	// digi-mcp G-160: the folders this command creates, before the checks
+	// that refuse a missing one.
+	if err := a.planCreates(in.EnsureFolders); err != nil {
+		return err
+	}
+	for _, role := range in.Lockdown {
+		if orderFolderPath(a.tgt, role) == "" {
+			return refuse(CodeFolderUnknown, "set the folder in the same command (sendOrderDir, sendOrderPickupDir), or leave it out of lockdown",
+				"lockdown names %s, but this command leaves the box with no such folder", role)
+		}
 	}
 	checks := []func() error{a.checkFilesExist, a.checkLinkedPaths, a.checkImporterWriters, a.checkOrderNumbers}
 	if !a.tgt.OrdersPickup() { // model (a): the ERP's scheduler imports
@@ -368,7 +402,7 @@ func (a *applier) checkOrders(allowWritable bool) error {
 			return err
 		}
 	}
-	if d := strings.TrimSpace(a.tgt.SendOrderPickupDir); d != "" && a.tgt.OrdersPickup() {
+	if d := strings.TrimSpace(a.tgt.SendOrderPickupDir); d != "" && a.tgt.OrdersPickup() && !a.willCreate(d) {
 		if info, err := os.Stat(d); err != nil || !info.IsDir() {
 			return refuse(CodeSendOrderDirMissing, "create the folder the ERP's scheduler reads", "sendOrderPickupDir %s is not a folder on this machine", d)
 		}
@@ -385,14 +419,59 @@ func (a *applier) checkOrders(allowWritable bool) error {
 		case f.Name == "sendOrderPickupDir" && a.cur.OrdersPickup():
 			cur = a.cur.SendOrderPickupDir
 		}
+		// digi-mcp G-160: a folder lockdown names is locked down before it is
+		// bound (moved or not), never refused for its writers.
+		if role := writeFolderRole(f.Name); role != "" && slices.Contains(in.Lockdown, role) {
+			if err := a.lockdownForBinding(role, f.Path, in.CarryOver); err != nil {
+				return err
+			}
+			continue
+		}
 		if strings.TrimSpace(cur) == "" || !sameFolder(cur, f.Path) {
-			if err := a.checkFolderWriters(f.Name, f.Path, allowWritable); err != nil {
+			if err := a.checkFolderWriters(f.Name, f.Path, in.AllowWritable); err != nil {
 				return err
 			}
 		}
 	}
 	a.reportWritableFolders(a.tgt)
 	return nil
+}
+
+// writeWithFolders is runConfigChange's write for an orders run that creates
+// or locks down folders (digi-mcp G-160): the queue, the lock-downs'
+// pre-images, the change set's pre-image naming them with config.yaml, the
+// folders created and locked down, config.yaml written when it changed, then
+// the restart and its proof — a failure from the first folder on puts the
+// run's pre-image back, folders included.
+func (a *applier) writeWithFolders(ctx context.Context, changed bool) error {
+	if err := a.idle(ctx, "before anything is written"); err != nil {
+		return err
+	}
+	if err := a.env.Sys.ProtectDataDir(); err != nil {
+		return refuse(CodeWriteFailed, `see "The service will not start" in docs/troubleshooting.md`,
+			"the data directory could not be protected, so nothing was written: %v", err)
+	}
+	pre, err := a.recordFolders()
+	if err != nil {
+		return err
+	}
+	if err := a.captureState([]string{configFile}, preState{Folders: pre}); err != nil {
+		return err
+	}
+	if err := a.writeFolders(); err != nil {
+		return a.fail(err)
+	}
+	if changed {
+		if err := a.writeConfig(); err != nil {
+			return a.fail(err)
+		}
+	} else {
+		a.step("config", false, "")
+	}
+	if err := a.env.Sys.ProtectDataDir(); err != nil {
+		a.warn("the data directory could not be protected after the write (%v); the service sets it at its start, and refuses to start if it cannot", err)
+	}
+	return a.restartAndProve(ctx)
 }
 
 // validAcceptUnreadable refuses an acceptUnreadable that is not a count.
@@ -440,14 +519,18 @@ func (a *applier) runConfigChange(ctx context.Context, set func(*config.Config),
 		return refuse(CodeWriteFailed, "report it", "%v", err)
 	}
 	changed := !bytes.Equal(out, a.curBytes)
+	folders := len(a.creates) > 0 || len(a.lockdowns) > 0 // the orders command's (digi-mcp G-160)
 	if a.check {
-		c := &CheckResult{Config: "unchanged", OrderCounter: a.moveOrders}
+		c := &CheckResult{Config: "unchanged", OrderCounter: a.moveOrders, Create: a.createdPaths()}
 		if changed {
 			c.Config = configDiff(a.cur, a.tgt)
 		}
-		c.Restart = changed || (a.running && configStale(a.curMod, a.svc.ProcessStart))
+		c.Restart = changed || folders || (a.running && configStale(a.curMod, a.svc.ProcessStart))
 		a.res.Check = c
 		return nil
+	}
+	if folders {
+		return a.writeWithFolders(ctx, changed)
 	}
 	if !changed {
 		a.step("config", false, "")

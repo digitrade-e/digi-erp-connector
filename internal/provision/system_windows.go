@@ -200,6 +200,7 @@ func (winSystem) ApplyFolderLockdown(dir string, trusted []string, plan dataacl.
 func (winSystem) RestoreFolderACL(dir string, entries []dataacl.FolderEntry) (int, int, error) {
 	return dataacl.RestoreFolder(dir, entries)
 }
+func (winSystem) CreatePrivateFolder(dir string) error { return dataacl.CreatePrivateDir(dir) }
 
 func (winSystem) ImporterCandidates() ([]string, error) {
 	const max = 20

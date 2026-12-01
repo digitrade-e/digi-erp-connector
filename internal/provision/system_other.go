@@ -71,3 +71,4 @@ func (otherSystem) ApplyFolderLockdown(string, []string, dataacl.LockdownPlan) (
 func (otherSystem) RestoreFolderACL(string, []dataacl.FolderEntry) (int, int, error) {
 	return 0, 0, errUnsupported
 }
+func (otherSystem) CreatePrivateFolder(dir string) error { return dataacl.CreatePrivateDir(dir) }

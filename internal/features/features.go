@@ -63,6 +63,9 @@ var List = []Feature{
 	{Name: "shell", Commands: []string{"shell"}},
 	{Name: "receipt_import", Inputs: []string{"state.receiptNumber"}},
 	{Name: "masofon_profile", Commands: []string{"masofon-profile-check", "masofon-profile"}, Inputs: []string{"state.importUser"}},
+	// digi-mcp G-160 (v1.0.50): the orders command creates its missing folders privately and locks down a folder
+	// others can write to before it binds it, both undone by restore <changeSet>.
+	{Name: "orders_folders", Inputs: []string{"orders.ensureFolders", "orders.lockdown", "orders.carryOver"}},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.

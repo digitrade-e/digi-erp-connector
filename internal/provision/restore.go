@@ -140,6 +140,9 @@ func Restore(ctx context.Context, env Env, in RestoreInput) (*ApplyResult, error
 	if err == nil && files { // no file put back: the DB secret is not this restore's
 		err = keepLoginPassword(env, a.cur.DB.User, current)
 	}
+	for _, l := range changed.left {
+		a.warn("folder_kept: the restore left %s, which the change set created", l)
+	}
 	a.step("restore", changed.any(), "pre-image of "+p.m.Created.Format("2006-01-02 15:04:05Z"))
 	if err != nil {
 		return res, refuse(CodeWriteFailed, "restore the rest by hand from provision\\"+in.ChangeSet, "%v", err)
@@ -148,7 +151,7 @@ func Restore(ctx context.Context, env Env, in RestoreInput) (*ApplyResult, error
 		a.warn("the data directory could not be protected after the restore: %v", err)
 	}
 
-	if !changed.files {
+	if !changed.files && !changed.folders { // the daemon reads the folders' ACLs at its start
 		a.step("restart", false, "nothing changed that the service reads")
 		return res, nil
 	}

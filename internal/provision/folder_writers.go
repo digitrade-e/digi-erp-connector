@@ -54,6 +54,9 @@ func (a *applier) checkFolderWriters(what, path string, allow bool) error {
 		a.folderChecked = map[string]bool{}
 	}
 	a.folderChecked[folderKey(path)] = true
+	if a.willCreate(path) {
+		return nil // the run creates it private (digi-mcp G-160)
+	}
 	all, err := a.env.Sys.FolderWriters(path)
 	if err != nil {
 		return refuse(CodeFolderWritable, "run it elevated (as an administrator)", "read who can write to %s (%s): %v", what, path, err)
