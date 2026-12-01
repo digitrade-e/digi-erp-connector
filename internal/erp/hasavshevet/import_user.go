@@ -31,9 +31,13 @@ type ImportUser struct {
 	Result string `json:"result"`
 	Detail string `json:"detail,omitempty"`
 	// UseFID is the user's id (what Masofon2's screen shows; never what the profile carries).
-	UseFID       int64    `json:"useFid,omitempty"`
-	Matches      int      `json:"matches"`      // Users rows with that LoginName
-	Active       bool     `json:"active"`       // NotActive not set
+	UseFID  int64 `json:"useFid,omitempty"`
+	Matches int   `json:"matches"` // Users rows with that LoginName
+	// Active is Users.NotActive = 0, reported only: no import script reads
+	// NotActive, and Users.hds itself sets it to 1 on users it migrates
+	// ("SET Users.usscreat = 1, Users.NotActive = 1 WHERE usscreat IS NULL"),
+	// so 1 is common on users a run accepts.
+	Active       bool     `json:"active"`
 	SameUserKind bool     `json:"sameUserKind"` // UsSCreat = CompanyDefenitions.UssSort
 	CanImport    bool     `json:"canImport"`    // DataImport + Supervisor > 0
 	Reasons      []string `json:"reasons,omitempty"`
@@ -138,9 +142,6 @@ func judgeImportUser(out ImportUser, rows []importUserRow) ImportUser {
 	}
 	if !out.CanImport {
 		out.Reasons = append(out.Reasons, "neither GeneralPermissions.DataImport nor Users.Supervisor is set: a run would refuse the file (לעובד אין הרשאות לייבא נתונים)")
-	}
-	if !out.Active {
-		out.Reasons = append(out.Reasons, "the user is marked NotActive")
 	}
 	out.Result = ImportUserOK
 	if len(out.Reasons) > 0 {
