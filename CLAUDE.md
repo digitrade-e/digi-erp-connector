@@ -14,7 +14,7 @@ A Go application providing a local HTTP REST API gateway between the main app an
 Three binaries:
 - **`digi-erp-connectord`** — background daemon / Windows service; runs the REST API server
 - **`digi-erp-connector`** — Windows-only native UI (`walk` library) for config management and service control
-- **`digi-erp-connector-provision`** — headless discover / apply / options / verify / restore, and (plan 086) auth / db / service / firewall-remove / daemon / receipts / orders / receipt-seed, and (plan 087) counters / documents / folder-acl, JSON in and out, secrets on stdin only; what digi-mcp runs over WinRM (Digitrade plan 068) or through the link's fixed command set (`internal/link/commands.go`; `docs/provisioning.md`, `docs/link.md`)
+- **`digi-erp-connector-provision`** — headless discover / apply / options / verify / restore, and (plan 086) auth / db / service / firewall-remove / daemon / receipts / orders / receipt-seed, and (plan 087) counters / documents / folder-acl, and masofon-profile, JSON in and out, secrets on stdin only; what digi-mcp runs over WinRM (Digitrade plan 068) or through the link's fixed command set (`internal/link/commands.go`; `docs/provisioning.md`, `docs/link.md`)
 
 **Supported ERPs:** Hasavshevet (complete), SAP (price/stock: engine `sap-pricing-v2`, `docs/price-and-stock.md`), Priority (not implemented)
 **Primary target OS:** Windows. Linux supported for daemon only.
@@ -190,7 +190,12 @@ lines and dropped the refused ones — `ImportLog` logs it `partial`, the log en
 another BAT's) and `masofon-errors` (`DataImpExpLogs\WizImportError*.log`, other profiles' lines dropped), regular files
 only, tail-read, redacted like the connector's logs; `state` `imports` (counts by outcome, recent not imported,
 `orderNumber` → the whole check). There is deliberately no command that reads a path the caller names: the
-connector runs as LocalSystem. A run killed at the timeout leaves
+connector runs as LocalSystem. **`masofon-profile`** (`provision/masofon_profile_cmd.go`, `hasavshevet/masofon_profile.go`,
+`import_user.go`; `docs/provisioning.md` § masofon-profile) is the only writer of `masofon.ini` and a BAT: paths from the
+registry's `Project` and `sendOrderDir`, never the caller's; the profile's user is a `LoginName` checked first
+(`state importUser`); `--check`'s `iniSha256` compare-and-set; refused while `Masofon2.exe` runs; pre-image
+`DataDir\masofon-profile\<changeSet>\`, `restore` only while the files are still what it wrote. Never default
+`avoidDouble` (a tenant decision). A run killed at the timeout leaves
 `<bat>.IsWorking` (the next run would be refused): removed only when created since that run started. Never read a `.PRJ` (it holds a DB password). `hasMoveRefusedOrders` and `hasOrderPrecheck`
 are **opt-in** (tenant decisions: whether the ERP may retry a refused order, whether orders are refused up front);
 the pre-check runs only for a new order inside `validateNew`, never for a repeat, and fails open on a DB error.

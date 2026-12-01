@@ -49,9 +49,10 @@ const Usage = `usage:
   digi-erp-connector-provision documents [--check] --spec - set the typed folders documentRule names, and the receipts' folder and counter (plan 087)
   digi-erp-connector-provision inflight [--check] --spec -   resolve one unfinished order or receipt index entry as failed or done (the check shows it)
   digi-erp-connector-provision folder-acl [--check] --spec - lock down a document folder (only administrators, SYSTEM and trusted writers write), or restore what a lock-down recorded
+  digi-erp-connector-provision masofon-profile [--check] --spec - write a Masofon import profile (masofon.ini lines + BAT beside has.exe) for the connector's order file; the user is checked first
   digi-erp-connector-provision verify [--spec -]        check the running connector (stdin: optional expectations)
   digi-erp-connector-provision restore <changeSet> [--assume-idle] [--accept-unreadable=N]
-  digi-erp-connector-provision state [--spec -]         read the box's state: services, order queue, counters, indexes, TLS, link.yaml, disk (read-only; stdin {} or empty)
+  digi-erp-connector-provision state [--spec -]         read the box's state: services, order queue, counters, indexes, TLS, link.yaml, disk (read-only; stdin {} or empty; {"importUser":"<login>"} checks a Hashavshevet user)
   digi-erp-connector-provision logs --spec -            read a log's tail, redacted (stdin: {"source":"server|link|ui|events-daemon|events-link",...})
   digi-erp-connector-provision version
 Secrets travel on stdin only. The output is one JSON object; exit 0 ok, 1 refused, 2 usage.`
@@ -291,6 +292,19 @@ func Run(ctx context.Context, env Env, args []string, stdin io.Reader) (out []by
 			return envelope(cmd, nil, r, nil), ExitRefused
 		}
 		result, err = ApplyInflight(ctx, env, in, check)
+	case "masofon-profile": // a Masofon import profile without Masofon2.exe (masofon_profile_cmd.go)
+		check := len(rest) > 0 && rest[0] == "--check"
+		if check {
+			rest = rest[1:]
+		}
+		if ok, u := readSpecFlag(rest); !u || !ok {
+			return []byte(Usage + "\n"), ExitUsage
+		}
+		in, r := DecodeMasofonProfile(io.LimitReader(stdin, MaxInput))
+		if r != nil {
+			return envelope(cmd, nil, r, nil), ExitRefused
+		}
+		result, err = ApplyMasofonProfile(ctx, env, in, check)
 	case "counters", "documents", "folder-acl":
 		check := len(rest) > 0 && rest[0] == "--check"
 		if check {

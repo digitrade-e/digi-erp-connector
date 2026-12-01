@@ -343,7 +343,7 @@ func Discover(ctx context.Context, env Env, in DiscoverInput) (*Facts, error) {
 		c.DBSecret = "missing"
 	}
 	c.SavedQueries = countSavedQueries(filepath.Join(dir, "queries.json"))
-	c.Preimages = preimages(dir)
+	c.Preimages = append(preimages(dir), masofonPreimages(dir)...) // masofon-profile's are restored the same way
 
 	// The network.
 	f.Network.Listening = relevantListeners(listeners, cfg, c.Service.ProcessID, f.SQL.Instances)

@@ -41,6 +41,9 @@ type StateInput struct {
 	OrderNumber int64 `json:"orderNumber,omitempty"`
 	// ReceiptNumber (plan 096 phase 3) looks up that receipt's import in the database this box reads.
 	ReceiptNumber int64 `json:"receiptNumber,omitempty"`
+	// ImportUser asks this box's company database whether a Masofon run would accept that Hashavshevet LoginName
+	// as a profile's user (state_import_user.go).
+	ImportUser string `json:"importUser,omitempty"`
 }
 
 // StateResult is what state answers.
@@ -57,7 +60,9 @@ type StateResult struct {
 	// ReceiptImport (plan 096 phase 3) is receiptNumber's import, looked up in this box's database: present only
 	// when asked.
 	ReceiptImport *StateReceiptImport `json:"receiptImport,omitempty"`
-	Pickup        *StatePickup        `json:"pickup,omitempty"`
+	// ImportUser is importUser's verdict, looked up in this box's company database: present only when asked.
+	ImportUser *StateImportUser `json:"importUser,omitempty"`
+	Pickup     *StatePickup     `json:"pickup,omitempty"`
 	// Counters (plan 087) are every counter the daemon would build from
 	// config.yaml — today's two under their implicit keys while none is
 	// configured — read from their stores, with the index and history
@@ -385,6 +390,9 @@ func State(ctx context.Context, env Env, in StateInput) (*StateResult, error) {
 	res.Receipts = receiptState(dir, cfg)
 	if in.ReceiptNumber > 0 {
 		res.ReceiptImport = stateReceiptImport(ctx, env, cfg, in.ReceiptNumber)
+	}
+	if in.ImportUser != "" {
+		res.ImportUser = checkImportUser(ctx, env, cfg, in.ImportUser)
 	}
 	if cfg != nil && strings.TrimSpace(cfg.SendOrderPickupDir) != "" {
 		res.Pickup = pickupState(cfg.SendOrderPickupDir)

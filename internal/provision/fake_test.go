@@ -139,6 +139,11 @@ type fakeSys struct {
 	failSecretOnce string
 	// depState overrides an instance's service (its start type, its state).
 	depState map[string]autostart.ServiceInfo
+	// project is HashavshevetProject's answer (projectErr its error); running
+	// the process images ProcessRunning reports, lower-case.
+	project    hasavshevet.MasofonBatProject
+	projectErr error
+	running    map[string]bool
 }
 
 func newFakeSys(t *testing.T, d *fakeDaemon) *fakeSys {
@@ -363,6 +368,14 @@ func (s *fakeSys) ImporterCandidates() ([]string, error) {
 	return s.candidates, nil
 }
 
+func (s *fakeSys) HashavshevetProject() (hasavshevet.MasofonBatProject, error) {
+	return s.project, s.projectErr
+}
+
+func (s *fakeSys) ProcessRunning(image string) (bool, error) {
+	return s.running[strings.ToLower(image)], nil
+}
+
 // fakeDB records what provisioning asked SQL Server to do. A login opens
 // only with the password it was last given (sa's is saPass).
 type fakeDB struct {
@@ -375,6 +388,10 @@ type fakeDB struct {
 	databases  []DatabaseFact
 	// receiptAsked records "database|fileName|logDir" per ReceiptImport.
 	receiptAsked []string
+	// importUsers answers ImportUser by login; a login not in it is not found.
+	// userAsked records "database|login" per ImportUser.
+	importUsers map[string]hasavshevet.ImportUser
+	userAsked   []string
 }
 
 // login is the server's password for a least-privilege login, and whether
@@ -419,6 +436,16 @@ func (c fakeConn) ReceiptImport(_ context.Context, database string, number int64
 	defer c.db.mu.Unlock()
 	c.db.receiptAsked = append(c.db.receiptAsked, database+"|"+fileName+"|"+logDir)
 	return hasavshevet.ReceiptImport{ReceiptNumber: number, FileName: fileName, Result: hasavshevet.ReceiptImportImported}, nil
+}
+func (c fakeConn) ImportUser(_ context.Context, database, login string) (hasavshevet.ImportUser, error) {
+	c.db.mu.Lock()
+	defer c.db.mu.Unlock()
+	c.db.userAsked = append(c.db.userAsked, database+"|"+login)
+	if u, ok := c.db.importUsers[login]; ok {
+		u.Login = login
+		return u, nil
+	}
+	return hasavshevet.ImportUser{Login: login, Result: hasavshevet.ImportUserNotFound}, nil
 }
 func (c fakeConn) Close() error { return nil }
 func (c fakeConn) EnsureProcedures(context.Context) ([]hasavshevet.ProcedureResult, error) {
