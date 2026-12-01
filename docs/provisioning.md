@@ -26,7 +26,7 @@ same way in an elevated PowerShell. The code is
 | `service [--check] --spec -` | `{"version":1,"changeSet","dependOn"?:[…],"recovery"?:true}` | The daemon service's SQL Server dependencies and recovery actions only; no restart (below) | the service |
 | `firewall-remove [--check] --spec -` | `{"version":1,"changeSet","names":[…]}` | Removes inbound rules this tool made (the connector's group); allowed behind the link (below) | the firewall |
 | `receipts [--check] --spec -` | `{"version":1,"changeSet","sendReceiptDir"?,"hasReceiptBatFile"?,"hasReceiptParamFile"?,"receiptCardNames"?,"allowWritable"?,"assumeIdle"?,"expect"?}` | The receipt settings only (below) | `config.yaml` |
-| `orders [--check] --spec -` | `{"version":1,"changeSet","sendOrderDir"?,"importer"?,"sendOrderPickupDir"?,"sendOrderFormat"?,"hasImportTimeoutSeconds"?,"hasMoveRefusedOrders"?,"hasOrderPrecheck"?,"hasRunLogDir"?,"assumeIdle"?,"expect"?}` | The order settings only, model (a) included (below) | `config.yaml`, the order counter |
+| `orders [--check] --spec -` | `{"version":1,"changeSet","sendOrderDir"?,"importer"?,"sendOrderPickupDir"?,"sendOrderFormat"?,"hasImportTimeoutSeconds"?,"hasMoveRefusedOrders"?,"hasOrderPrecheck"?,"hasRunLogDir"?,"ensureFolders"?,"lockdown"?,"carryOver"?,"assumeIdle"?,"expect"?}` | The order settings only, model (a) included; from v1.0.50 it also creates its missing folders privately and locks down one others can write to before binding it (below) | `config.yaml`, the order counter; the folders it creates; a lock-down's ACLs and `DataDir\folder-acl\<sha256>.json` |
 | `receipt-seed <N>` | none | Creates the receipt number store with N as the next receipt (write-if-absent; below) | `receipts\receiptNumber.json` |
 | `counters [--check] --spec -` | `{"version":1,"changeSet","op":"create\|range\|start-from\|retire","key",…}` | Named counters (plan 087): create one (or adopt today's order counter / receipt store in place), set its range, move it forward, retire it (below) | `config.yaml`; a counter's store (never back) |
 | `documents [--check] --spec -` | `{"version":1,"changeSet","folders"?:{"<key>":{…}\|null},"receipts"?:{"folder"?,"counter"?},"assumeIdle"?,"expect"?}` | Typed folders a documentRule names, and the receipts' folder and counter (plan 087, below) | `config.yaml` |
@@ -363,6 +363,28 @@ restart only on change, the proof with the box's own credential, the rollback). 
   refused, like the daemon, without an importer, with a pickup folder, or the pre-check without `db.database`
   (`config_refused`). `--check` names them `orderImport`; `discover` reports their current values under
   `connector.config`.
+- **`orders`' own folders** (v1.0.50, feature `orders_folders`; digi-mcp G-160 — GROOPY's `C:\digiorders`, BFL's
+  `herp`). Until then a pickup folder others can write to could be neither bound (`folder_writable`, behind the link no
+  `allowWritable`) nor locked down (`folder-acl` names only a bound folder: `folder_unknown`), and no command created a
+  missing folder (`send_order_dir_missing`).
+  - `ensureFolders: ["sendOrderDir", "pickup"]` — a folder of this command that is missing is created, every missing
+    level of its path, top-down, each one private from its first moment (owner Administrators, SYSTEM and
+    Administrators Full Control, nothing inherited; `CreateDirectory` with that descriptor). An existing folder is never
+    touched by it. Its path passes [the document folder rules](#where-a-document-folder-may-be) first (no junction, link
+    or mount point on the way, no system, profile or connector folder, never a drive's root), each level created must
+    resolve to itself, and one someone else makes during the run is refused, never adopted. `--check` lists them in
+    `check.create`; the answer in `created`.
+  - `lockdown: ["sendOrderDir", "pickup"]` (with `carryOver`, as `folder-acl`'s) — a folder of this command that
+    accounts besides the administrators and its trusted writers can write to is locked down exactly as
+    [`folder-acl`](#folder-acl-lock-a-document-folder-down-plan-087-review-r1c) locks one down — the same plan in
+    `--check`'s `folderAcl`, the same refusals (T1 importer files and executables, T3, reparse points and hard links
+    beneath, the entry bound), masked, never granted — **before** it is bound, in place of `folder_writable`. One no one
+    else can write to is left as it is (`lockdown_not_needed:`). Its pre-image goes to `folder-acl`'s store under the
+    role's name, so once bound `folder-acl restore {"folder": "pickup", "preimage"}` takes it, and `state` lists it.
+  - Both are in the change set's pre-image (`manifest.json`'s `folders`): a failure puts the run back — the ACLs from
+    their pre-images, the folders it created removed — and `restore <changeSet>` does the same, keeping (and naming:
+    `folder_kept:`) a created folder that holds a file. The service restarts after either: the daemon reads the folders'
+    ACLs at its start.
 
 **The scope of `folder_writable`** (review R1a): `orders`, `receipts` and `documents` refuse only a folder the
 command *adds, moves* (a new path), or newly makes typed or bound. Every other folder the box writes documents into

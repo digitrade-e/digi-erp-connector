@@ -335,77 +335,19 @@ func (a *applier) folderLockdown(ctx context.Context, in FolderACLInput) error {
 	}
 	trustedFor := map[string][]string{}
 	for _, n := range in.Folders {
-		// Review T1: never where the connector runs code from — the importer's
-		// files — and no trusted writer where an importer runs.
-		for _, f := range a.cur.ImporterFiles() {
-			if inside(f, paths[n]) {
-				return refuse(CodeFolderHasExecutables, "keep the importer's files (has.exe, its BAT and parameter files) out of the folders documents are written into",
-					"folder %s (%s) holds the importer's file %s", n, paths[n], f)
-			}
-		}
-		if !a.cur.ExecutesIn(paths[n]) {
-			for _, w := range a.cur.Documents.TrustedWriters {
-				trustedFor[n] = append(trustedFor[n], w.SID)
-			}
-		}
-	}
-	plans := make([]dataacl.LockdownPlan, len(in.Folders))
-	exts := executableExtensions()
-	for i, n := range in.Folders {
-		plan, err := a.env.Sys.PlanFolderLockdown(paths[n], trustedFor[n], exts, in.CarryOver)
+		t, err := a.lockdownTrusted(n, paths[n], a.cur)
 		if err != nil {
-			return lockdownRefusal(n, paths[n], err)
-		}
-		if err := a.finalPathRefusal(n, paths[n], plan.FinalPath); err != nil { // review T3
 			return err
 		}
-		if len(plan.Executables) > 0 {
-			return refuse(CodeFolderHasExecutables, "move the programs, scripts and libraries out of the folder: a lock-down never tightens a folder code is run from",
-				"folder %s (%s) holds files Windows runs: %s", n, paths[n], strings.Join(plan.Executables, ", "))
+		trustedFor[n] = t
+	}
+	plans := make([]plannedLockdown, len(in.Folders))
+	for i, n := range in.Folders {
+		pl, err := a.planLockdown(n, paths[n], trustedFor[n], a.cur, in.CarryOver)
+		if err != nil {
+			return err
 		}
-		plans[i] = plan
-		out := FolderACLFolder{Name: n, Path: paths[n], Entries: len(plan.Entries), EntriesChanged: plan.EntriesChanged,
-			Principals: plan.Principals, Owners: plan.Owners}
-		for _, w := range plan.ParentWriters {
-			out.ParentWritable = append(out.ParentWritable, w.Name)
-		}
-		if len(out.ParentWritable) > 0 {
-			a.warn("parent_writable: %s (%s) can still be renamed away through a folder above it by %s — parents are never changed; let only the administrators delete or rename the folders above",
-				n, paths[n], strings.Join(out.ParentWritable, ", "))
-		}
-		// v1.0.32: carry-over — the writers given back their write, and the
-		// ones whose groups could not be resolved (no carry-over for them).
-		out.CarriedOver = plan.Carried
-		for _, c := range plan.Carried {
-			if c.NotInheritable > 0 {
-				a.warn("carried_not_inheritable: %s in folder %s (%s): on %d folder(s) its carried entry is not handed down to new files (the old DACL did not hand its write down) — it may not rename or delete what is written there after the lock-down",
-					c.Name, n, paths[n], c.NotInheritable)
-			}
-		}
-		for _, f := range plan.CarryFailed {
-			a.warn("carry_over_failed: %s in folder %s (%s): %s — nothing is carried over for it, and the lock-down takes the write it had through a group",
-				f.Name, n, paths[n], f.Error)
-		}
-		// Review T2: a lock-down never grants, so a trusted writer keeps only
-		// what its own entries give it — write it had through a group (Users)
-		// is capped with the group, unless carried over. Said before anything
-		// is written.
-		for _, w := range a.cur.Documents.TrustedWriters {
-			if !slices.Contains(trustedFor[n], w.SID) {
-				continue
-			}
-			after := "none"
-			for _, p := range plan.Principals {
-				if p.SID == w.SID {
-					after = p.After
-				}
-			}
-			if after != "full" && after != "modify" && after != "write" {
-				a.warn("trusted_writer_no_write: %s, a trusted writer, has no write of its own in folder %s (%s) after the lock-down (%s): a lock-down never grants, and write it had through a group is capped with the group — if the ERP's scheduler must write there, lock down with carryOver (or give it its own entry first)",
-					w.Name, n, paths[n], after)
-			}
-		}
-		a.res.FolderACL.Folders = append(a.res.FolderACL.Folders, out)
+		plans[i] = pl
 	}
 	if a.check {
 		a.res.Check = &CheckResult{Config: "unchanged", Restart: a.running}
@@ -420,26 +362,136 @@ func (a *applier) folderLockdown(ctx context.Context, in FolderACLInput) error {
 		return refuse(CodeWriteFailed, `see "The service will not start" in docs/troubleshooting.md`,
 			"the data directory could not be protected, so nothing was written: %v", err)
 	}
-	for i, n := range in.Folders {
-		sha, err := a.recordFolderACL(n, paths[n], plans[i].Entries)
+	for _, pl := range plans {
+		sha, err := a.recordLockdown(pl)
 		if err != nil {
-			return refuse(CodeWriteFailed, "run it elevated (as an administrator)", "record the pre-image of folder %s: %v", n, err)
+			return err
 		}
-		a.res.FolderACL.Folders[i].Preimage = sha
-		written, err := a.env.Sys.ApplyFolderLockdown(paths[n], trustedFor[n], plans[i])
-		a.res.FolderACL.Folders[i].Written = written
-		if errors.Is(err, dataacl.ErrCarryOver) && written == 0 {
-			return refuse(CodeCarryOverFailed, "run it again once the domain controller answers, or lock down without carryOver",
-				"folder %s (%s): %v — nothing was written", n, paths[n], err)
+		if err := a.writeLockdown(pl, sha); err != nil {
+			return err
 		}
-		if err != nil {
-			r := lockdownRefusal(n, paths[n], err)
-			r.Message += fmt.Sprintf(" — the lock-down stopped part way (%d entries written): folder-acl restore with preimage %s puts back what it found", written, sha)
-			return r
-		}
-		a.step("folder-acl", true, fmt.Sprintf("%s locked down (%d entries); restore with preimage %s", n, written, sha))
 	}
 	return a.restartForFolders(ctx)
+}
+
+// lockdownTrusted refuses a lock-down of folder name at path that holds cfg's importer files (review T1: never where
+// the connector runs code from), and answers the trusted writers it keeps: cfg's documents.trustedWriters, none where
+// an importer runs.
+func (a *applier) lockdownTrusted(name, path string, cfg config.Config) ([]string, error) {
+	for _, f := range cfg.ImporterFiles() {
+		if inside(f, path) {
+			return nil, refuse(CodeFolderHasExecutables, "keep the importer's files (has.exe, its BAT and parameter files) out of the folders documents are written into",
+				"folder %s (%s) holds the importer's file %s", name, path, f)
+		}
+	}
+	var trusted []string
+	if !cfg.ExecutesIn(path) {
+		for _, w := range cfg.Documents.TrustedWriters {
+			trusted = append(trusted, w.SID)
+		}
+	}
+	return trusted, nil
+}
+
+// plannedLockdown is one folder a lock-down writes: what PlanFolderLockdown found, and its entry in the answer's
+// folders (idx).
+type plannedLockdown struct {
+	name, path string
+	trusted    []string
+	plan       dataacl.LockdownPlan
+	idx        int
+}
+
+// planLockdown reads what a lock-down of folder name at path would do, keeping trusted (cfg's trusted writers named
+// there), refuses what review T1/T3 refuse — a reparse point or hard link beneath, too many entries, a path that
+// resolves elsewhere or to a forbidden place, files Windows runs — says the warnings, and appends the folder to the
+// answer's folders. Nothing is written.
+func (a *applier) planLockdown(name, path string, trusted []string, cfg config.Config, carry bool) (plannedLockdown, error) {
+	plan, err := a.env.Sys.PlanFolderLockdown(path, trusted, executableExtensions(), carry)
+	if err != nil {
+		return plannedLockdown{}, lockdownRefusal(name, path, err)
+	}
+	if err := a.finalPathRefusal(name, path, plan.FinalPath); err != nil { // review T3
+		return plannedLockdown{}, err
+	}
+	if len(plan.Executables) > 0 {
+		return plannedLockdown{}, refuse(CodeFolderHasExecutables, "move the programs, scripts and libraries out of the folder: a lock-down never tightens a folder code is run from",
+			"folder %s (%s) holds files Windows runs: %s", name, path, strings.Join(plan.Executables, ", "))
+	}
+	out := FolderACLFolder{Name: name, Path: path, Entries: len(plan.Entries), EntriesChanged: plan.EntriesChanged,
+		Principals: plan.Principals, Owners: plan.Owners}
+	for _, w := range plan.ParentWriters {
+		out.ParentWritable = append(out.ParentWritable, w.Name)
+	}
+	if len(out.ParentWritable) > 0 {
+		a.warn("parent_writable: %s (%s) can still be renamed away through a folder above it by %s — parents are never changed; let only the administrators delete or rename the folders above",
+			name, path, strings.Join(out.ParentWritable, ", "))
+	}
+	// v1.0.32: carry-over — the writers given back their write, and the
+	// ones whose groups could not be resolved (no carry-over for them).
+	out.CarriedOver = plan.Carried
+	for _, c := range plan.Carried {
+		if c.NotInheritable > 0 {
+			a.warn("carried_not_inheritable: %s in folder %s (%s): on %d folder(s) its carried entry is not handed down to new files (the old DACL did not hand its write down) — it may not rename or delete what is written there after the lock-down",
+				c.Name, name, path, c.NotInheritable)
+		}
+	}
+	for _, f := range plan.CarryFailed {
+		a.warn("carry_over_failed: %s in folder %s (%s): %s — nothing is carried over for it, and the lock-down takes the write it had through a group",
+			f.Name, name, path, f.Error)
+	}
+	// Review T2: a lock-down never grants, so a trusted writer keeps only
+	// what its own entries give it — write it had through a group (Users)
+	// is capped with the group, unless carried over. Said before anything
+	// is written.
+	for _, w := range cfg.Documents.TrustedWriters {
+		if !slices.Contains(trusted, w.SID) {
+			continue
+		}
+		after := "none"
+		for _, p := range plan.Principals {
+			if p.SID == w.SID {
+				after = p.After
+			}
+		}
+		if after != "full" && after != "modify" && after != "write" {
+			a.warn("trusted_writer_no_write: %s, a trusted writer, has no write of its own in folder %s (%s) after the lock-down (%s): a lock-down never grants, and write it had through a group is capped with the group — if the ERP's scheduler must write there, lock down with carryOver (or give it its own entry first)",
+				w.Name, name, path, after)
+		}
+	}
+	if a.res.FolderACL == nil {
+		a.res.FolderACL = &FolderACLResult{Op: FolderACLLockdown, Folders: []FolderACLFolder{}}
+	}
+	a.res.FolderACL.Folders = append(a.res.FolderACL.Folders, out)
+	return plannedLockdown{name: name, path: path, trusted: trusted, plan: plan, idx: len(a.res.FolderACL.Folders) - 1}, nil
+}
+
+// recordLockdown records pl's pre-image before anything of it is written, and answers its sha256 (also on the answer).
+func (a *applier) recordLockdown(pl plannedLockdown) (string, error) {
+	sha, err := a.recordFolderACL(pl.name, pl.path, pl.plan.Entries)
+	if err != nil {
+		return "", refuse(CodeWriteFailed, "run it elevated (as an administrator)", "record the pre-image of folder %s: %v", pl.name, err)
+	}
+	a.res.FolderACL.Folders[pl.idx].Preimage = sha
+	return sha, nil
+}
+
+// writeLockdown writes pl, whose pre-image sha is recorded: a stop part way says what was written and which pre-image
+// puts back what it found.
+func (a *applier) writeLockdown(pl plannedLockdown, sha string) error {
+	written, err := a.env.Sys.ApplyFolderLockdown(pl.path, pl.trusted, pl.plan)
+	a.res.FolderACL.Folders[pl.idx].Written = written
+	if errors.Is(err, dataacl.ErrCarryOver) && written == 0 {
+		return refuse(CodeCarryOverFailed, "run it again once the domain controller answers, or lock down without carryOver",
+			"folder %s (%s): %v — nothing was written", pl.name, pl.path, err)
+	}
+	if err != nil {
+		r := lockdownRefusal(pl.name, pl.path, err)
+		r.Message += fmt.Sprintf(" — the lock-down stopped part way (%d entries written): folder-acl restore with preimage %s puts back what it found", written, sha)
+		return r
+	}
+	a.step("folder-acl", true, fmt.Sprintf("%s locked down (%d entries); restore with preimage %s", pl.name, written, sha))
+	return nil
 }
 
 // executableExtensions are the file extensions a lock-down refuses (review
