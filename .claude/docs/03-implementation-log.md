@@ -481,3 +481,14 @@ Branch `feat/v1.0.32-followups` from v1.0.31 (775d937); a security review comes 
 - `OrderLineItem.Warehouse` is `omitempty`: no line warehouses = the goldens' bytes and the same request hash.
 - Tests: `hasavshevet/line_warehouse_test.go`, `handlers/send_order_line_warehouse_test.go`.
 
+## 2026-11-30: the folder listing gives each file's size and modified time (DIG-1727)
+
+- `GET /api/folders/list` adds `fileDetails: [{name, size, modified}]` per folder (`dto.FileDetail`,
+  `files.ListFileEntries`): the same files as `files`, same order; `modified` is RFC 3339 UTC, whole seconds
+  (`dto.FormatModified`). `folderPath` and `files` are unchanged, so an older caller is unaffected.
+- Why: the B2B backend's image index keyed a photo on md5(folder + name) only, so a photo replaced under the same name
+  was never re-imported (Groopy, 2026-11-30). The backend now adds size and modified time to that key when the listing
+  carries them.
+- A symlink is described by its target (`os.Stat`); a file that vanishes between the directory read and the stat stays
+  in `files` and is left out of `fileDetails`.
+- Tests: `handlers/folders_test.go` (exact wire shape, UTC, empty folder = `[]`), `files/files_test.go`.

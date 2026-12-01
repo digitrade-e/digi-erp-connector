@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 )
 
 var (
@@ -35,6 +36,49 @@ func BuildAllowedFolders(folders []string) ([]AllowedFolder, error) {
 			Canonical: canonical,
 		})
 	}
+	return out, nil
+}
+
+// FileEntry is one regular file of a folder listing (DIG-1727).
+type FileEntry struct {
+	Name    string
+	Size    int64
+	ModTime time.Time
+	// HasInfo is false when the file's size and time could not be read (it was
+	// removed between the directory read and the stat): the name is still listed.
+	HasInfo bool
+}
+
+// ListFileEntries lists the same files as ListFiles, in the same order, with
+// each file's size and modification time. A symlink is described by its
+// target, the file /api/file would serve.
+func ListFileEntries(folder string) ([]FileEntry, error) {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]FileEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		fe := FileEntry{Name: entry.Name()}
+		var info os.FileInfo
+		var infoErr error
+		if entry.Type()&os.ModeSymlink != 0 {
+			info, infoErr = os.Stat(filepath.Join(folder, entry.Name()))
+		} else {
+			info, infoErr = entry.Info()
+		}
+		if infoErr == nil && info != nil {
+			fe.Size = info.Size()
+			fe.ModTime = info.ModTime()
+			fe.HasInfo = true
+		}
+		out = append(out, fe)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 

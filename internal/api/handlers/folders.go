@@ -18,16 +18,30 @@ func NewListFolderFilesHandler(imageFolders []string) http.HandlerFunc {
 
 		folders := make([]dto.FolderFiles, 0, len(allowed))
 		for _, item := range allowed {
-			filesList, err := files.ListFiles(item.Canonical)
+			entries, err := files.ListFileEntries(item.Canonical)
 			if err != nil {
 				respond.Error(w, http.StatusInternalServerError, "Failed to list folder", "FOLDER_LIST_FAILED", map[string]any{
 					"folderPath": item.Original,
 				})
 				return
 			}
+			names := make([]string, 0, len(entries))
+			details := make([]dto.FileDetail, 0, len(entries))
+			for _, e := range entries {
+				names = append(names, e.Name)
+				if !e.HasInfo {
+					continue
+				}
+				details = append(details, dto.FileDetail{
+					Name:     e.Name,
+					Size:     e.Size,
+					Modified: dto.FormatModified(e.ModTime),
+				})
+			}
 			folders = append(folders, dto.FolderFiles{
-				FolderPath: item.Original,
-				Files:      filesList,
+				FolderPath:  item.Original,
+				Files:       names,
+				FileDetails: details,
 			})
 		}
 

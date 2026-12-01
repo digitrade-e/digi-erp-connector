@@ -62,7 +62,13 @@ See `saved-queries.md` for the full model.
 
 ## Files
 
-`GET /api/folders/list` → configured image folders with file lists.
+`GET /api/folders/list` → configured image folders with file lists:
+`{"folders":[{"folderPath","files":["<name>",...],"fileDetails":[{"name","size","modified"},...]}]}`.
+`files` is unchanged (names, sorted, sub-folders left out). `fileDetails` (DIG-1727, additive) lists the same files in
+the same order with `size` (bytes) and `modified` (last-modified time, RFC 3339 UTC, whole seconds, e.g.
+`2026-11-30T12:05:06Z`), so a caller can see a photo replaced under the same name. A file whose details could not be
+read (removed during the listing) is in `files` but not in `fileDetails`; both are `[]` for an empty folder. An older
+connector sends no `fileDetails`: callers must treat it as optional.
 `POST /api/file` `{folderPath, fileName}` → binary stream. `INVALID_FILE_PATH` on any traversal/allow-list violation.
 
 ## Orders (Hasavshevet)
