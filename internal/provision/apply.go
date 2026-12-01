@@ -40,6 +40,9 @@ type ApplyResult struct {
 	Proof            *Proof   `json:"proof,omitempty"`
 	RolledBack       bool     `json:"rolledBack,omitempty"`
 	Warnings         []string `json:"warnings,omitempty"`
+	// Created (the orders command's ensureFolders; digi-mcp G-160) are the folders this run created, every level,
+	// top-down: owner Administrators, SYSTEM and Administrators only, nothing inherited.
+	Created []string `json:"created,omitempty"`
 	// WritableFolders (plan 087 review R1a) are the folders the connector
 	// writes documents into that accounts besides the administrators can
 	// write to and the command did not refuse: ones it left as they were
@@ -71,6 +74,9 @@ type CheckResult struct {
 	Dependencies bool     `json:"dependencies,omitempty"` // the service's dependencies would change
 	Recovery     bool     `json:"recovery"`               // the service's recovery actions would be set
 	OrderCounter bool     `json:"orderCounter,omitempty"` // the order counter would move with sendOrderDir
+	// Create (the orders command's ensureFolders; digi-mcp G-160) are the folders it would create, every level,
+	// top-down; ApplyResult.FolderACL what each lock-down would change.
+	Create []string `json:"create,omitempty"`
 	// Counter (plan 087, counters --check) is the counter's store as the
 	// command would leave it.
 	Counter *CounterCheck `json:"counter,omitempty"`
@@ -213,6 +219,12 @@ type applier struct {
 	touched    bool   // this run stopped (or started) the service
 	// stoppedEarly: stopped before the login in use got a new password (stopBeforeRotation); it must be started again.
 	stoppedEarly bool
+
+	// The orders command's folders (digi-mcp G-160): the folders it creates, the lock-downs it writes before it binds
+	// them, and their pre-images' sha256 once recorded.
+	creates      []folderCreate
+	lockdowns    []plannedLockdown
+	lockdownSHAs []string
 }
 
 func (a *applier) step(name string, changed bool, detail string) {
@@ -428,7 +440,7 @@ func (a *applier) checkImporterStated() error {
 // checkFilesExist refuses an order folder or importer that is not on this
 // machine: a typo would otherwise surface on the first order.
 func (a *applier) checkFilesExist() error {
-	if d := a.tgt.SendOrderDir; d != "" {
+	if d := a.tgt.SendOrderDir; d != "" && !a.willCreate(d) {
 		if info, err := os.Stat(d); err != nil || !info.IsDir() {
 			return refuse(CodeSendOrderDirMissing, "create the folder Hasavshevet's importer reads, or leave sendOrderDir empty",
 				"sendOrderDir %s is not a folder on this machine", d)
@@ -1104,8 +1116,12 @@ func (a *applier) rollback() error {
 	if err != nil {
 		return fmt.Errorf("read the run's pre-image: %w", err)
 	}
-	if _, err := putBack(a.env, p); err != nil {
+	back, err := putBack(a.env, p)
+	if err != nil {
 		return err
+	}
+	for _, l := range back.left {
+		a.warn("folder_kept: the rollback left %s, which this run created", l)
 	}
 	// A run that set no DB password (the options command) leaves the secret
 	// putBack restored exactly as it was: keepLoginPassword could only swap in
@@ -1241,18 +1257,27 @@ func (a *applier) carryOrderCounter(from, to string) error {
 // restored is what putBack changed. Only files are read by the service, so
 // only they call for a restart.
 type restored struct {
-	files, firewall, service bool
+	files, firewall, service, folders bool
+	// left are the folders a run created that the restore kept (not empty, or no longer a plain folder), with why.
+	left []string
 }
 
-func (r restored) any() bool { return r.files || r.firewall || r.service }
+func (r restored) any() bool { return r.files || r.firewall || r.service || r.folders }
 
-// putBack restores a pre-image's files, firewall rules and dependencies.
+// putBack restores a pre-image's files, firewall rules and dependencies, then its folders (the orders command's
+// lock-downs and created folders; digi-mcp G-160).
 func putBack(env Env, p preimage) (restored, error) {
 	var out restored
 	changed, err := restoreFiles(env.Sys.DataDir(), p)
 	out.files = changed
 	if err != nil {
 		return out, err
+	}
+	if len(p.m.Folders) > 0 {
+		out.folders, out.left, err = putBackFolders(env, p.m.Folders)
+		if err != nil {
+			return out, err
+		}
 	}
 	var rules []preFirewall
 	if p.m.Firewall != nil {

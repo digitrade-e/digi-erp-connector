@@ -180,6 +180,11 @@ From v1.0.32 unfinished documents do not hold the lock-down back (re-review MINO
 but not finished yet`) is the case to lock down for: at the start after the lock-down, the guard allows the folder and
 Recover delivers the receipt.
 
+**A folder the orders command binds** (v1.0.50, digi-mcp G-160): `orders` takes `lockdown: ["pickup"]` (or
+`"sendOrderDir"`) and locks the folder down the same way **before** binding it — the only way to bind a pickup folder
+others can write to behind the link — and `ensureFolders` creates a missing one private (owner Administrators, SYSTEM
+and Administrators only). `restore <changeSet>` undoes both ([provisioning.md](provisioning.md#receipts-orders-those-settings-alone)).
+
 **Lock a folder down by hand** (background, for a box without the link: a stricter, simpler recipe than the command's
 masking — it replaces the folder's DACL instead of lowering it; an elevated prompt; the path is an example):
 

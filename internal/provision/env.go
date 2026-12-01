@@ -78,6 +78,10 @@ type System interface {
 	FinalFilePath(path string) (string, error)
 	ApplyFolderLockdown(dir string, trusted []string, plan dataacl.LockdownPlan) (int, error)
 	RestoreFolderACL(dir string, entries []dataacl.FolderEntry) (restored, skipped int, err error)
+	// CreatePrivateFolder creates the folder dir, whose parent exists, private from its first moment
+	// (dataacl.CreatePrivateDir: owner Administrators, SYSTEM and Administrators only, nothing inherited); an error
+	// wrapping os.ErrExist when it exists — the orders command's ensureFolders (digi-mcp G-160).
+	CreatePrivateFolder(dir string) error
 	// HashavshevetProject reads the registry's Project and DatabaseInfo
 	// (HKLM\SOFTWARE\WOW6432Node\WizSoft\Hashavsheva): what a Masofon BAT is
 	// built from, and has.exe's folder (the masofon-profile command).

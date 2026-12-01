@@ -118,6 +118,7 @@ type fakeSys struct {
 	// folder-acl: the folders' security (one SDDL each), plan errors, parent writers
 	folderSD      map[string]string
 	lockdownErr   map[string]error
+	mkdirErr      map[string]error // CreatePrivateFolder's error, by folder
 	parentWriters map[string][]dataacl.Writer
 	executables   map[string][]string // the plan's executable entries, by folder
 	finalPath     map[string]string   // the plan's final path, by folder (default \\?\<dir>)
@@ -345,6 +346,15 @@ func (s *fakeSys) ApplyFolderLockdown(dir string, _ []string, plan dataacl.Lockd
 	s.folderSD[dir] = "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 	delete(s.writers, dir)
 	return len(plan.Entries), nil
+}
+
+// CreatePrivateFolder makes dir (0700) unless mkdirErr names it; created records it.
+func (s *fakeSys) CreatePrivateFolder(dir string) error {
+	s.call("mkdir-private:" + filepath.Base(dir))
+	if err := s.mkdirErr[dir]; err != nil {
+		return err
+	}
+	return os.Mkdir(dir, 0o700)
 }
 
 func (s *fakeSys) RestoreFolderACL(dir string, entries []dataacl.FolderEntry) (int, int, error) {

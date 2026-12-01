@@ -60,3 +60,7 @@ func FileID(path string) (string, error) {
 	}
 	return fmt.Sprintf("%x-%x", uint64(st.Dev), st.Ino), nil
 }
+
+// CreatePrivateDir creates dir (its parent must exist) readable by its owner alone; an error wrapping os.ErrExist when
+// it exists (see the Windows one).
+func CreatePrivateDir(dir string) error { return os.Mkdir(dir, 0o700) }

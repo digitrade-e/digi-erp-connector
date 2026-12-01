@@ -41,6 +41,10 @@ type manifest struct {
 	// Firewalls are the rules firewall-remove took away (plan 086 C7); apply's
 	// one rule stays in Firewall, so its manifests read as before.
 	Firewalls []preFirewall `json:"firewalls,omitempty"`
+	// Folders are the folders the orders command created and locked down
+	// (digi-mcp G-160): a restore removes the created ones still empty and puts
+	// the lock-downs' ACLs back from folder-acl's pre-images.
+	Folders []preFolder `json:"folders,omitempty"`
 }
 
 // preState is what a pre-image holds besides files.
@@ -48,6 +52,7 @@ type preState struct {
 	Service   *preService
 	Firewall  *preFirewall
 	Firewalls []preFirewall
+	Folders   []preFolder
 }
 
 type preFile struct {
@@ -84,7 +89,7 @@ func runDir(dataDir, changeSet string) string {
 // capture writes a pre-image into dir.
 func capture(dataDir, dir, changeSet string, files []string, st preState, now time.Time) error {
 	m := manifest{ChangeSet: changeSet, Created: now.UTC(), Tool: buildinfo.Version, Service: st.Service,
-		Firewall: st.Firewall, Firewalls: st.Firewalls}
+		Firewall: st.Firewall, Firewalls: st.Firewalls, Folders: st.Folders}
 	m.Files = []preFile{}
 	for _, rel := range dedupe(files) {
 		b, err := os.ReadFile(filepath.Join(dataDir, rel))
