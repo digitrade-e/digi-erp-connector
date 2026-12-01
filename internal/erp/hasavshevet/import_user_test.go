@@ -70,3 +70,19 @@ func TestCheckImportUser_ReadErrorIsUncheckedWithoutTheDriverText(t *testing.T) 
 		t.Fatalf("got %+v err %v", got, err)
 	}
 }
+
+// Supervisor is Users' column: GeneralPermissions has none, and naming it there
+// failed every read on a live box (2026-12-01, "the company database's Users
+// could not be read"). Users.hds reads [Users]Supervisor and
+// [GENERALPERMISSIONS]DataImport.
+func TestImportUsersQuery_ColumnsFromTheirTables(t *testing.T) {
+	q := importUsersQuery("groopy_new")
+	for _, want := range []string{"u.Supervisor", "gp.DataImport", "u.NotActive", "u.UsSCreat", "cd.UssSort", "u.LoginName = @login", "[groopy_new].[dbo].[Users]"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("the query lacks %s:\n%s", want, q)
+		}
+	}
+	if strings.Contains(q, "gp.Supervisor") {
+		t.Errorf("the query reads Supervisor from GeneralPermissions:\n%s", q)
+	}
+}
