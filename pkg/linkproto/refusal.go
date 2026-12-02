@@ -42,6 +42,10 @@ const (
 	// What a relay answers a box redeeming an installer's code it will not take (plan 090); the code stays unspent.
 	CodeInstallerBuildTooOld = "installer_build_too_old" // this build is older than the relay's installer minimum
 	CodeInstallerRevoked     = "installer_revoked"       // the installer who made the code was revoked
+
+	// Plan 103: an admin request is bound to one relay by its public host.
+	CodeAudienceRequired = "audience_required"
+	CodeWrongAudience    = "wrong_audience"
 )
 
 func refuse(code string) error { return &Refusal{Code: code} }
