@@ -22,7 +22,7 @@ digi-erp-connector-link ── wss://link.digitrade-admin.org ──► relay �
   by policy), so the preflight names them when they differ, with the fix (`netsh winhttp import proxy source=ie`, or
   `link.yaml`'s proxy). Only outbound HTTPS (443) to `link.digitrade-admin.org` is needed; nothing inbound. It reconnects by itself, with a pause that grows to a minute; it moves to a fresh connection every ~20
   hours and whenever the relay asks, opening the new one before closing the old. From v1.0.54 Digitrade can move it to
-  the relay on the client's own VM (a name under `.link.digitrade-admin.org`, the same port 443) with a signed command
+  the relay on the client's own VM (`l-<label>.relay.digitrade-admin.org`, the same port 443) with a signed command
   — [§ Moving to another relay](#moving-to-another-relay-plan-103-v1054).
 - Its keys are made on this server and never leave it: an Ed25519 key that proves who the box is and signs every
   answer, and an X25519 key that opens secrets Digitrade seals to it (the SQL password, for instance). Both are in the
@@ -437,8 +437,10 @@ one by them.
 ## Moving to another relay (plan 103, v1.0.54)
 
 Every box first connects to the Hub's relay, `wss://link.digitrade-admin.org/link`. Plan 103 gives each client a relay
-on its own VM, `wss://<name>.link.digitrade-admin.org/link`, and moves the client's boxes there; the client's firewall
-needs nothing new (outbound 443 to a name under the same domain). The move is the signed command **`relay-move`**,
+on its own VM, `wss://l-<label>.relay.digitrade-admin.org/link` (its own zone, `relay.digitrade-admin.org`), and moves
+the client's boxes there. It is outbound 443 again, nothing inbound; a firewall that allows only
+`link.digitrade-admin.org` by name must also allow the client's relay name, and the preflight before the move finds out
+(a STOP leaves the box where it is). The move is the signed command **`relay-move`**,
 answered by the link itself (feature `relay_move`):
 
 | command | stdin | answer (exit 0 moved or already there, 1 not) |
@@ -458,7 +460,7 @@ service, goes to the new relay, because each dial reads `link.yaml` again.
 
 | code | why |
 |---|---|
-| `move_target_refused` | the target is not `wss://link.digitrade-admin.org/link` or `wss://<one label>.link.digitrade-admin.org/link` — wss, port 443 or none, path `/link`, no user, query or fragment; nothing is dialled or looked up |
+| `move_target_refused` | the target is not `wss://link.digitrade-admin.org/link` (the Hub) or `wss://<one label>.relay.digitrade-admin.org/link` (a client's VM relay) — wss, port 443 or none, path `/link`, no user, query or fragment; nothing is dialled or looked up |
 | `spec_invalid` | stdin is not `{"relay":"..."}` |
 | `upgrade_running` | an upgrade ticket is pending (its setup is about to stop this service) |
 | `state_unreadable` | `link.yaml` does not read, or names a key this build does not know (a rewrite would drop it) |

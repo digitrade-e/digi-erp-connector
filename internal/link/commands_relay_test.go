@@ -27,11 +27,13 @@ import (
 )
 
 // relay-move (plan 103 D7) runs against TLS stand-ins that answer for the relays' real public names: a dialer of the
-// test's maps link.digitrade-admin.org and l-*.link.digitrade-admin.org to them, so the target checks are the real ones.
+// test's maps link.digitrade-admin.org (the Hub) and l-*.relay.digitrade-admin.org (a client's VM relay, its own zone)
+// to them, so the target checks are the real ones.
 
 const (
-	hubName = "link.digitrade-admin.org"
-	vmName  = "l-groopy.link.digitrade-admin.org"
+	hubName   = "link.digitrade-admin.org"
+	relayZone = "relay.digitrade-admin.org"
+	vmName    = "l-groopy." + relayZone
 )
 
 // moveNet is the stand-ins' network: one certificate for the relays' names, their addresses, and every dial and DNS
@@ -51,7 +53,7 @@ func newMoveNet(t *testing.T) *moveNet {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(103), Subject: pkix.Name{CommonName: hubName, Organization: []string{"Digitrade test"}},
 		Issuer: pkix.Name{Organization: []string{"Digitrade test"}}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		DNSNames: []string{hubName, "*." + hubName}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames: []string{hubName, "*." + relayZone}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -332,12 +334,15 @@ func TestRelayMoveRefusesAHostOutsideTheSuffix(t *testing.T) {
 		"wss://evil.example/link",
 		"ws://link.digitrade-admin.org/link",
 		"wss://link.digitrade-admin.org.evil.com/link",
-		"wss://a.b.link.digitrade-admin.org/link",
-		"wss://l-groopy.link.digitrade-admin.org/link?x=1",
-		"wss://l-groopy.link.digitrade-admin.org/link#x",
-		"wss://u:p@l-groopy.link.digitrade-admin.org/link",
-		"wss://l-groopy.link.digitrade-admin.org:8443/link",
-		"wss://l-groopy.link.digitrade-admin.org/other",
+		"wss://l-x.relay.digitrade-admin.org.evil.com/link",
+		"wss://l-x.link.digitrade-admin.org/link", // the zone the VM relays were first planned in
+		"wss://a.b.relay.digitrade-admin.org/link",
+		"wss://relay.digitrade-admin.org/link",
+		"wss://l-groopy.relay.digitrade-admin.org/link?x=1",
+		"wss://l-groopy.relay.digitrade-admin.org/link#x",
+		"wss://u:p@l-groopy.relay.digitrade-admin.org/link",
+		"wss://l-groopy.relay.digitrade-admin.org:8443/link",
+		"wss://l-groopy.relay.digitrade-admin.org/other",
 		"wss://xlink.digitrade-admin.org/link",
 		"",
 	} {
@@ -357,21 +362,29 @@ func TestRelayMoveRefusesAHostOutsideTheSuffix(t *testing.T) {
 
 func TestValidMoveTarget(t *testing.T) {
 	for raw, want := range map[string]string{
-		"wss://link.digitrade-admin.org/link":                                 "wss://link.digitrade-admin.org/link",
-		"wss://link.digitrade-admin.org:443/link":                             "wss://link.digitrade-admin.org/link",
-		"wss://l-groopy.link.digitrade-admin.org/link":                        "wss://l-groopy.link.digitrade-admin.org/link",
-		"wss://0.link.digitrade-admin.org/link":                               "wss://0.link.digitrade-admin.org/link",
-		"wss://-x.link.digitrade-admin.org/link":                              "",
-		"wss://x-.link.digitrade-admin.org/link":                              "",
-		"wss://L-GROOPY.link.digitrade-admin.org/link":                        "",
-		"wss://link.digitrade-admin.org./link":                                "",
-		"wss://link.digitrade-admin.org/link/":                                "",
-		"wss://link.digitrade-admin.org/link?":                                "",
-		"wss://link.digitrade-admin.org/link#":                                "",
-		"wss://link.digitrade-admin.org:0443/link":                            "",
-		"https://link.digitrade-admin.org/link":                               "",
-		"wss:link.digitrade-admin.org/link":                                   "",
-		"wss://" + strings.Repeat("a", 64) + ".link.digitrade-admin.org/link": "",
+		"wss://link.digitrade-admin.org/link":                                  "wss://link.digitrade-admin.org/link",
+		"wss://link.digitrade-admin.org:443/link":                              "wss://link.digitrade-admin.org/link",
+		"wss://l-groopy.relay.digitrade-admin.org/link":                        "wss://l-groopy.relay.digitrade-admin.org/link",
+		"wss://l-groopy.relay.digitrade-admin.org:443/link":                    "wss://l-groopy.relay.digitrade-admin.org/link",
+		"wss://0.relay.digitrade-admin.org/link":                               "wss://0.relay.digitrade-admin.org/link",
+		"wss://-x.relay.digitrade-admin.org/link":                              "",
+		"wss://x-.relay.digitrade-admin.org/link":                              "",
+		"wss://L-GROOPY.relay.digitrade-admin.org/link":                        "",
+		"wss://l-x.link.digitrade-admin.org/link":                              "", // the old zone
+		"wss://a.b.relay.digitrade-admin.org/link":                             "",
+		"wss://relay.digitrade-admin.org/link":                                 "",
+		"wss://link.digitrade-admin.org.evil.com/link":                         "",
+		"wss://l-x.relay.digitrade-admin.org.evil.com/link":                    "",
+		"wss://l-x.relay.digitrade-admin.org/link?x":                           "",
+		"wss://link.digitrade-admin.org./link":                                 "",
+		"wss://link.digitrade-admin.org/link/":                                 "",
+		"wss://link.digitrade-admin.org/link?":                                 "",
+		"wss://link.digitrade-admin.org/link#":                                 "",
+		"wss://link.digitrade-admin.org:0443/link":                             "",
+		"https://link.digitrade-admin.org/link":                                "",
+		"wss:link.digitrade-admin.org/link":                                    "",
+		"wss://" + strings.Repeat("a", 63) + ".relay.digitrade-admin.org/link": "wss://" + strings.Repeat("a", 63) + ".relay.digitrade-admin.org/link",
+		"wss://" + strings.Repeat("a", 64) + ".relay.digitrade-admin.org/link": "",
 	} {
 		got, err := validMoveTarget(raw)
 		if want == "" {

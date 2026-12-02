@@ -52,9 +52,10 @@ const (
 	defaultMoveWait = 90 * time.Second
 )
 
-// moveTarget is a relay's own name: the Hub's, or one label under .link.digitrade-admin.org (a client's VM relay, plan
-// 103 D4) — never a host of anyone else's.
-var moveTarget = regexp.MustCompile(`^(link|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.link)\.digitrade-admin\.org$`)
+// moveTarget is a relay's own name: the Hub's, link.digitrade-admin.org, or one label under relay.digitrade-admin.org —
+// a client's VM relay, l-<label>.relay.digitrade-admin.org, in a zone of its own (plan 103 D4; the Launchpad owner,
+// 2026-12-02) — never a host of anyone else's.
+var moveTarget = regexp.MustCompile(`^(link\.digitrade-admin\.org|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.relay\.digitrade-admin\.org)$`)
 
 // validMoveTarget is raw as wss://<host>/link when it is exactly that — wss, no user, port 443 or none, path /link,
 // no query or fragment, host matching moveTarget — and refuses anything else.
