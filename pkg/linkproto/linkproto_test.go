@@ -195,6 +195,9 @@ func TestAdmin(t *testing.T) {
 	if _, _, err := kr.VerifyAdmin(s, now, OpPairCreate, []byte(`{"alias":"bfl"}`), 1); code(err) != CodeBodyMismatch {
 		t.Errorf("another body: %q", code(err))
 	}
+	if _, _, err := kr.VerifyAdmin(s, now.Add(2*time.Minute), OpPairCreate, body, 1); code(err) != CodeExpired {
+		t.Errorf("an expired request: %q", code(err))
+	}
 }
 
 func TestAnswer(t *testing.T) {
