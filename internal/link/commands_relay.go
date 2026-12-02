@@ -239,7 +239,7 @@ func (l *Link) moveTo(ctx context.Context, old *conn, req *moveReq) *conn {
 	stop := context.AfterFunc(req.ctx, cancel)
 	defer stop()
 	before := l.status.snapshot()
-	next, _, err := l.connect(dctx, st)
+	next, _, err := l.connect(dctx, st, false) // current only once the move is saved
 	if err != nil {
 		l.status.failed(err, l.cfg.Now())
 		res.Code = moveDialCode(err)

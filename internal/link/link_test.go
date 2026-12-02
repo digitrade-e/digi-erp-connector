@@ -699,7 +699,7 @@ func TestTheFixedCommandSet(t *testing.T) {
 // server) is picked up within 15 s, not after a long sleep.
 func TestAnUnpairedLinkLooksAgainSoon(t *testing.T) {
 	l := New(Config{Store: &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}, Log: &testLog{}})
-	_, wait, err := l.connect(context.Background(), State{})
+	_, wait, err := l.connect(context.Background(), State{}, true)
 	if !errors.Is(err, errNotPaired) || wait <= 0 || wait > 15*time.Second {
 		t.Fatalf("an unpaired box: %v, next look in %s", err, wait)
 	}

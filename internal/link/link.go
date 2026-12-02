@@ -280,7 +280,7 @@ func (l *Link) Run(ctx context.Context) error {
 			sleep(ctx, 30*time.Second)
 			continue
 		}
-		c, wait, err := l.connect(ctx, st)
+		c, wait, err := l.connect(ctx, st, true) // current() names c from before it takes a stream
 		if err != nil {
 			l.status.failed(err, l.cfg.Now())
 			if wait == 0 {
@@ -301,7 +301,6 @@ func (l *Link) Run(ctx context.Context) error {
 			continue
 		}
 		backoff = time.Second
-		l.setCurrent(c)
 		l.serve(ctx, c)
 	}
 	return ctx.Err()
@@ -375,7 +374,7 @@ func (l *Link) serve(ctx context.Context, c *conn) {
 		st, err := l.cfg.Store.LoadState()
 		var next *conn
 		if err == nil {
-			next, _, err = l.connect(ctx, st)
+			next, _, err = l.connect(ctx, st, false) // current until the move is done: c
 		}
 		if err != nil {
 			l.status.failed(err, l.cfg.Now())
@@ -416,7 +415,11 @@ func drain(c *conn) {
 	_ = c.sess.Close()
 }
 
-func (l *Link) connect(ctx context.Context, st State) (*conn, time.Duration, error) {
+// connect dials the relay link.yaml names. serving says the connection is the one the link serves from now on (Run's;
+// not a move's next, which becomes current only once the move is done): current() names it before the box accepts a
+// stream on it and before link-status or the session marker say connected — else a command the relay sends the moment
+// it has the connection finds no current one, and relay-move answers not_connected (Windows CI, 2026-12-02).
+func (l *Link) connect(ctx context.Context, st State, serving bool) (*conn, time.Duration, error) {
 	if st.Box == "" && st.PairCode == "" {
 		// A code stored by `pair` (setup, or the person later) is picked up within 15 s.
 		return nil, 15 * time.Second, errNotPaired
@@ -480,6 +483,9 @@ func (l *Link) connect(ctx context.Context, st State) (*conn, time.Duration, err
 		return nil, 0, fmt.Errorf("control stream: %w", err)
 	}
 	c := &conn{sess: sess, epoch: w.Epoch, relay: w.Relay, url: st.RelayURL(), ctl: ctl, move: make(chan *moveReq, 4), liveAns: make(chan bool, 1)}
+	if serving {
+		l.setCurrent(c)
+	}
 	go l.readControl(c)
 	go l.accept(c)
 	l.cfg.Log.Info(fmt.Sprintf("link: connected to %q as %q (epoch %d)", w.Relay, w.Box, w.Epoch))
