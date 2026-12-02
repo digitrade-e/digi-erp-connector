@@ -66,6 +66,9 @@ var List = []Feature{
 	// digi-mcp G-160 (v1.0.50): the orders command creates its missing folders privately and locks down a folder
 	// others can write to before it binds it, both undone by restore <changeSet>.
 	{Name: "orders_folders", Inputs: []string{"orders.ensureFolders", "orders.lockdown", "orders.carryOver"}},
+	// plan 103 (v1.0.54): the box moves to another relay make-before-break on a signed command (internal/link
+	// commands_relay.go).
+	{Name: "relay_move", Commands: []string{"relay-move"}},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.

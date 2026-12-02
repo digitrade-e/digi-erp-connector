@@ -101,34 +101,56 @@ type relayConn struct {
 	epoch int64
 	sess  *yamux.Session
 	ctl   net.Conn
+	// goAway is closed when the box sends this connection a GOAWAY, at goAwayAt (unix ns): seen on the wire
+	// (yamuxSniffer), not inferred.
+	goAway   chan struct{}
+	goAwayAt atomic.Int64
 }
 
 type fakeRelay struct {
 	t         *testing.T
 	srv       *httptest.Server
+	name      string // the public name a TLS stand-in answers for (commands_relay_test.go); "" = its address
 	mu        sync.Mutex
 	codes     map[string]string // normalized pair code → box id
 	pending   map[string]linkproto.BoxPublic
 	confirmed map[string]linkproto.BoxPublic
 	conns     chan *relayConn
 	hellos    atomic.Int64
-	current   atomic.Bool // what a liveness answer says
-	answer    atomic.Bool // whether liveness is answered at all
+	reqs      atomic.Int64 // every HTTP request, the preflight's included
+	current   atomic.Bool  // what a liveness answer says
+	answer    atomic.Bool  // whether liveness is answered at all
+	currentAt atomic.Int64 // when it first answered current:true (unix ns)
 }
 
 func newRelay(t *testing.T) *fakeRelay {
-	r := &fakeRelay{t: t, codes: map[string]string{}, pending: map[string]linkproto.BoxPublic{},
-		confirmed: map[string]linkproto.BoxPublic{}, conns: make(chan *relayConn, 16)}
-	r.current.Store(true)
-	r.answer.Store(true)
+	r := makeRelay(t)
 	r.srv = httptest.NewServer(http.HandlerFunc(r.handle))
 	t.Cleanup(r.srv.Close)
 	return r
 }
 
-func (r *fakeRelay) url() string { return "ws" + strings.TrimPrefix(r.srv.URL, "http") + "/link" }
+func makeRelay(t *testing.T) *fakeRelay {
+	r := &fakeRelay{t: t, codes: map[string]string{}, pending: map[string]linkproto.BoxPublic{},
+		confirmed: map[string]linkproto.BoxPublic{}, conns: make(chan *relayConn, 16)}
+	r.current.Store(true)
+	r.answer.Store(true)
+	return r
+}
+
+func (r *fakeRelay) url() string {
+	if r.name != "" {
+		return "wss://" + r.name + "/link"
+	}
+	return "ws" + strings.TrimPrefix(r.srv.URL, "http") + "/link"
+}
 
 func (r *fakeRelay) handle(w http.ResponseWriter, req *http.Request) {
+	r.reqs.Add(1)
+	if req.URL.Path == "/healthz" { // what the preflight asks first, like connector-link
+		_, _ = w.Write([]byte("ok"))
+		return
+	}
 	c, err := websocket.Accept(w, req, nil)
 	if err != nil {
 		return
@@ -185,7 +207,12 @@ func (r *fakeRelay) handle(w http.ResponseWriter, req *http.Request) {
 	epoch := time.Now().UnixNano()
 	welcome(linkproto.Welcome{OK: true, Box: h.Box, Epoch: epoch})
 	c.SetReadLimit(8 << 20)
-	sess, err := yamux.Client(websocket.NetConn(context.Background(), c, websocket.MessageBinary), YamuxConfig())
+	rc := &relayConn{box: h.Box, epoch: epoch, goAway: make(chan struct{})}
+	var once sync.Once
+	sniff := &yamuxSniffer{Conn: websocket.NetConn(context.Background(), c, websocket.MessageBinary), goAway: func() {
+		once.Do(func() { rc.goAwayAt.Store(time.Now().UnixNano()); close(rc.goAway) })
+	}}
+	sess, err := yamux.Client(sniff, YamuxConfig())
 	if err != nil {
 		return
 	}
@@ -198,7 +225,7 @@ func (r *fakeRelay) handle(w http.ResponseWriter, req *http.Request) {
 		r.t.Errorf("the box's first stream is not its control stream")
 		return
 	}
-	rc := &relayConn{box: h.Box, epoch: epoch, sess: sess, ctl: ctl}
+	rc.sess, rc.ctl = sess, ctl
 	go func() {
 		for {
 			var m linkproto.Control
@@ -207,12 +234,52 @@ func (r *fakeRelay) handle(w http.ResponseWriter, req *http.Request) {
 			}
 			if m.T == linkproto.CtlLiveQuery && r.answer.Load() {
 				cur := r.current.Load()
+				if cur {
+					r.currentAt.CompareAndSwap(0, time.Now().UnixNano())
+				}
 				_ = linkproto.WriteJSONFrame(ctl, linkproto.Control{T: linkproto.CtlLive, Epoch: m.Epoch, Current: &cur})
 			}
 		}
 	}()
 	r.conns <- rc
 	<-sess.CloseChan()
+}
+
+// yamuxSniffer passes a box's bytes to the relay's yamux session unchanged and calls goAway at each GOAWAY frame in
+// them (yamux's 12-byte header: version, type, flags, stream id, length; type 3 is GOAWAY, and only a data frame, type
+// 0, carries length bytes after its header).
+type yamuxSniffer struct {
+	net.Conn
+	goAway func()
+	hdr    [12]byte
+	n      int    // header bytes read so far
+	skip   uint32 // a data frame's bytes still to pass
+}
+
+func (s *yamuxSniffer) Read(p []byte) (int, error) {
+	n, err := s.Conn.Read(p)
+	for b := p[:n]; len(b) > 0; {
+		if s.skip > 0 {
+			k := min(uint32(len(b)), s.skip)
+			s.skip -= k
+			b = b[k:]
+			continue
+		}
+		k := copy(s.hdr[s.n:], b)
+		s.n += k
+		b = b[k:]
+		if s.n < len(s.hdr) {
+			continue
+		}
+		s.n = 0
+		switch s.hdr[1] {
+		case 0:
+			s.skip = uint32(s.hdr[8])<<24 | uint32(s.hdr[9])<<16 | uint32(s.hdr[10])<<8 | uint32(s.hdr[11])
+		case 3:
+			s.goAway()
+		}
+	}
+	return n, err
 }
 
 func (r *fakeRelay) confirm(id string) {
@@ -616,7 +683,7 @@ func TestTheFixedCommandSet(t *testing.T) {
 		self = append(self, name)
 	}
 	slices.Sort(self)
-	if strings.Join(self, " ") != "hashes link-status shell upgrade upgrade-result" { // shell: plan 094
+	if strings.Join(self, " ") != "hashes link-status relay-move shell upgrade upgrade-result" { // shell: plan 094; relay-move: plan 103
 		t.Errorf("the link answers %v itself", self)
 	}
 }
