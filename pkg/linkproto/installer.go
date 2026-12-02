@@ -187,5 +187,8 @@ func (kr Keyring) VerifyInstallerAdmin(s Signed, now time.Time, op string, body 
 	if err != nil {
 		return AdminRequest{}, InstallerCert{}, TeamKey{}, err
 	}
+	if r.Aud != "" { // like VerifyAdmin: an audience this verifier does not own is refused (plan 103)
+		return AdminRequest{}, InstallerCert{}, TeamKey{}, refuse(CodeWrongAudience)
+	}
 	return r, c, k, nil
 }

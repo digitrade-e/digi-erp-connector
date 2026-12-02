@@ -200,6 +200,19 @@ func TestInstallerSignaturesNeverPassAsTheTeams(t *testing.T) {
 	}
 }
 
+func TestInstallerAdminRefusesAnAudience(t *testing.T) {
+	w := newInstallerWorld(t)
+	body := []byte(`{"tenant":"acme","alias":"acme-erp"}`)
+	r := AdminRequest{Op: OpPairCreate, Nonce: RandomNonce(16), IssuedAt: w.now.Unix(), ExpiresAt: w.now.Add(time.Minute).Unix(), Aud: "l-abcd1234.link.digitrade-admin.org"}
+	s, err := SignInstallerAdmin(w.instPriv, w.cert, r, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := w.kr.VerifyInstallerAdmin(s, w.now, OpPairCreate, body, 1); code(err) != CodeWrongAudience {
+		t.Fatalf("an installer request with an audience: want wrong_audience, got %q", code(err))
+	}
+}
+
 func TestInstallerAdmin(t *testing.T) {
 	w := newInstallerWorld(t)
 	body := []byte(`{"tenant":"acme","alias":"acme-erp"}`)
