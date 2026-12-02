@@ -97,6 +97,10 @@ type AdminRequest struct {
 	IssuedAt   int64  `json:"iat"`
 	ExpiresAt  int64  `json:"exp"`
 	By         string `json:"by,omitempty"`
+	// Aud (plan 103) binds the request to one relay: its public host. It is the LAST field and omitempty, so a request
+	// without it serializes byte for byte as before (the Hub relay decodes strictly with an older linkproto and must
+	// never receive it).
+	Aud string `json:"aud,omitempty"`
 }
 
 // The relay's admin operations.
@@ -208,8 +212,36 @@ func SignAdmin(priv ed25519.PrivateKey, keyID string, r AdminRequest, body []byt
 	return sign(priv, keyID, domainAdmin, r)
 }
 
-// VerifyAdmin checks a request to op carrying body.
+// VerifyAdmin checks a request to op carrying body, for a relay that has no audience (the Hub relay): a request that
+// names one is refused wrong_audience, so it cannot be replayed here.
 func (kr Keyring) VerifyAdmin(s Signed, now time.Time, op string, body []byte, minEpoch int) (AdminRequest, TeamKey, error) {
+	r, k, err := kr.verifyAdmin(s, now, op, body, minEpoch)
+	if err != nil {
+		return AdminRequest{}, TeamKey{}, err
+	}
+	if r.Aud != "" {
+		return AdminRequest{}, TeamKey{}, refuse(CodeWrongAudience)
+	}
+	return r, k, nil
+}
+
+// VerifyAdminFor is VerifyAdmin for the relay whose public host is aud (plan 103): aud must be non-empty and equal the
+// request's Aud, so a request signed for one relay is not valid at another.
+func (kr Keyring) VerifyAdminFor(s Signed, now time.Time, op string, body []byte, minEpoch int, aud string) (AdminRequest, TeamKey, error) {
+	r, k, err := kr.verifyAdmin(s, now, op, body, minEpoch)
+	if err != nil {
+		return AdminRequest{}, TeamKey{}, err
+	}
+	switch {
+	case aud == "", r.Aud == "":
+		return AdminRequest{}, TeamKey{}, refuse(CodeAudienceRequired)
+	case r.Aud != aud:
+		return AdminRequest{}, TeamKey{}, refuse(CodeWrongAudience)
+	}
+	return r, k, nil
+}
+
+func (kr Keyring) verifyAdmin(s Signed, now time.Time, op string, body []byte, minEpoch int) (AdminRequest, TeamKey, error) {
 	k, err := kr.verify(s, domainAdmin, minEpoch)
 	if err != nil {
 		return AdminRequest{}, TeamKey{}, err

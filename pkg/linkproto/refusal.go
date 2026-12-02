@@ -31,6 +31,9 @@ const (
 	CodePairExpired    = "pair_code_expired"
 	CodeReplay         = "replayed_nonce"
 	CodeCommandUnknown = "command_unknown"
+	// Plan 103: an admin request is bound to one relay by its public host.
+	CodeAudienceRequired = "audience_required"
+	CodeWrongAudience    = "wrong_audience"
 )
 
 func refuse(code string) error { return &Refusal{Code: code} }
