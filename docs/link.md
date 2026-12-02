@@ -1,7 +1,8 @@
 # The link — `digi-erp-connector-link`
 
 The connector's outbound link to Digitrade's relay (Digitrade plan 083). The server needs **only outbound HTTPS (443)
-to `link.digitrade-admin.org`**: no inbound port, no port forward, no WinRM, no IP allow-list at the client. The
+to `link.digitrade-admin.org`** (and, after a move, the client's relay name, `l-<label>.relay.digitrade-admin.org`):
+no inbound port, no port forward, no WinRM, no IP allow-list at the client. The
 connector's API can then listen on `127.0.0.1` only.
 
 ```
@@ -20,7 +21,7 @@ digi-erp-connector-link ── wss://link.digitrade-admin.org ──► relay �
   `link.yaml`; `HTTPS_PROXY` in the service's environment; the machine's WinHTTP proxy (`netsh winhttp show proxy`);
   WPAD; else direct. A LocalSystem service does not see a user's own Internet settings (an IE / Edge proxy, a PAC file
   by policy), so the preflight names them when they differ, with the fix (`netsh winhttp import proxy source=ie`, or
-  `link.yaml`'s proxy). Only outbound HTTPS (443) to `link.digitrade-admin.org` is needed; nothing inbound. It reconnects by itself, with a pause that grows to a minute; it moves to a fresh connection every ~20
+  `link.yaml`'s proxy). Only outbound HTTPS (443) to `link.digitrade-admin.org` (and, after a move, the client's relay name) is needed; nothing inbound. It reconnects by itself, with a pause that grows to a minute; it moves to a fresh connection every ~20
   hours and whenever the relay asks, opening the new one before closing the old. From v1.0.54 Digitrade can move it to
   the relay on the client's own VM (`l-<label>.relay.digitrade-admin.org`, the same port 443) with a signed command
   — [§ Moving to another relay](#moving-to-another-relay-plan-103-v1054).
