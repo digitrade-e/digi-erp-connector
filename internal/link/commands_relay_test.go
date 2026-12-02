@@ -467,13 +467,14 @@ func TestRelayMoveTimeoutNeverSavesLate(t *testing.T) {
 
 // The command's side of the claim: once the serve loop is saving link.yaml, the command's time running out does not
 // answer move_timeout — it waits for the move's own answer; and once the command gave up, the serve loop cannot claim.
-// Each order is forced, never raced: the fake serve loop claims either before the command's time runs out, or only
-// after handOverMove has returned.
+// "The command gave up first" is forced: the fake serve loop claims only after handOverMove has returned. "The serve
+// loop claimed first" is not forced: its fake loop has to take the request and claim within MoveWait, so that subtest
+// gets 2 s, far more than a stalled goroutine takes even under -race and CI load (100 ms was not, review 2026-12-02).
 func TestRelayMoveTimeoutAndASaveAreExclusive(t *testing.T) {
 	t.Parallel()
 	target := "wss://" + vmName + "/link"
 	t.Run("the serve loop claimed first", func(t *testing.T) {
-		l := New(Config{Store: &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}, Log: &testLog{}, MoveWait: 100 * time.Millisecond})
+		l := New(Config{Store: &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}, Log: &testLog{}, MoveWait: 2 * time.Second})
 		claimed := make(chan bool, 1)
 		go func() { // the serve loop: claims, then the command's time runs out while it saves
 			req := <-l.moveReqs
