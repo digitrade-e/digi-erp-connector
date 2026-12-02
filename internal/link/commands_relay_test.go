@@ -421,7 +421,7 @@ func TestRelayMoveTimeoutNeverSavesLate(t *testing.T) {
 		if !req.claim() {
 			t.Fatal("a fresh request was claimed")
 		}
-		b.link.current().move <- req
+		b.link.moveReqs <- req
 		select {
 		case res := <-req.done:
 			if res.Moved || res.Code != CodeMoveTimeout {
@@ -437,47 +437,77 @@ func TestRelayMoveTimeoutNeverSavesLate(t *testing.T) {
 		time.Sleep(moveSettle + time.Second)
 		stayedOn(t, b, old, hub.url())
 	})
+	// A request the command gave up on before a serve loop took it (the loop was busy, or between connections): it is
+	// answered move_timeout without a dial.
+	t.Run("given up before the serve loop took it", func(t *testing.T) {
+		n := newMoveNet(t)
+		hub, vm := n.relay(t, hubName), n.relay(t, vmName)
+		_, kr := team(t, 1)
+		b, old := movePaired(t, n, hub, kr, nil)
+		vm.knows(hub, "groopy-tsdc-link")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req := &moveReq{ctx: ctx, url: vm.url(), reason: CommandRelayMove, done: make(chan moveResult, 1)}
+		req.claim()
+		b.link.moveReqs <- req
+		select {
+		case res := <-req.done:
+			if res.Moved || res.Code != CodeMoveTimeout {
+				t.Fatalf("answer %+v", res)
+			}
+		case <-time.After(time.Minute):
+			t.Fatal("no answer")
+		}
+		if vm.reqs.Load() != 0 {
+			t.Fatal("a request the command had given up on was dialled")
+		}
+		stayedOn(t, b, old, hub.url())
+	})
 }
 
 // The command's side of the claim: once the serve loop is saving link.yaml, the command's time running out does not
 // answer move_timeout — it waits for the move's own answer; and once the command gave up, the serve loop cannot claim.
+// Each order is forced, never raced: the fake serve loop claims either before the command's time runs out, or only
+// after handOverMove has returned.
 func TestRelayMoveTimeoutAndASaveAreExclusive(t *testing.T) {
 	t.Parallel()
-	l := New(Config{Store: &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}, Log: &testLog{}, MoveWait: 100 * time.Millisecond})
-	for _, c := range []struct {
-		name      string
-		loopFirst bool
-		want      moveResult
-	}{
-		{"the serve loop claimed first", true, moveResult{Moved: true, To: "wss://" + vmName + "/link", Epoch: 7}},
-		{"the command gave up first", false, moveResult{Code: CodeMoveTimeout, To: "wss://" + vmName + "/link"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			cur := &conn{move: make(chan *moveReq, 1)}
-			loop := make(chan bool, 1)
-			go func() { // the serve loop
-				req := <-cur.move
-				claimed := c.loopFirst && req.claim()
-				<-req.ctx.Done() // the command's time ran out
-				if !c.loopFirst {
-					claimed = req.claim()
-				}
-				loop <- claimed
-				if claimed {
-					req.done <- moveResult{Moved: true, To: req.url, Epoch: 7}
-				} else {
-					req.done <- moveResult{Code: CodeMoveTimeout, To: req.url}
-				}
-			}()
-			got := l.handOverMove(cur, moveResult{To: "wss://" + vmName + "/link"})
-			if claimed := <-loop; claimed != c.loopFirst {
-				t.Fatalf("the serve loop claimed: %v", claimed)
-			}
-			if got.Moved != c.want.Moved || got.Code != c.want.Code || got.Epoch != c.want.Epoch {
-				t.Fatalf("answer %+v, want %+v", got, c.want)
-			}
-		})
-	}
+	target := "wss://" + vmName + "/link"
+	t.Run("the serve loop claimed first", func(t *testing.T) {
+		l := New(Config{Store: &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}, Log: &testLog{}, MoveWait: 100 * time.Millisecond})
+		claimed := make(chan bool, 1)
+		go func() { // the serve loop: claims, then the command's time runs out while it saves
+			req := <-l.moveReqs
+			ok := req.claim()
+			claimed <- ok
+			<-req.ctx.Done()
+			req.done <- moveResult{Moved: ok, To: req.url, Epoch: 7}
+		}()
+		got := l.handOverMove(moveResult{To: target})
+		if !<-claimed {
+			t.Fatal("the serve loop could not claim a fresh request")
+		}
+		if !got.Moved || got.Code != "" || got.Epoch != 7 {
+			t.Fatalf("a save under way was answered %+v", got)
+		}
+	})
+	t.Run("the command gave up first", func(t *testing.T) {
+		l := New(Config{Store: &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}, Log: &testLog{}, MoveWait: 100 * time.Millisecond})
+		returned := make(chan struct{})
+		claimed := make(chan bool, 1)
+		go func() { // the serve loop: comes to its claim only after the command answered
+			req := <-l.moveReqs
+			<-returned
+			claimed <- req.claim()
+		}()
+		got := l.handOverMove(moveResult{To: target})
+		close(returned)
+		if <-claimed {
+			t.Fatal("the serve loop claimed a request the command had answered move_timeout")
+		}
+		if got.Moved || got.Code != CodeMoveTimeout {
+			t.Fatalf("answer %+v", got)
+		}
+	})
 }
 
 // link.yaml cannot be written: the new connection is closed, and link-status and the session marker say the old
@@ -646,4 +676,149 @@ func TestRelayMoveBackToTheHubWorks(t *testing.T) {
 		t.Fatal("the VM relay's connection never got a GOAWAY")
 	}
 	closedSoon(t, old, "the VM relay's connection")
+}
+
+// waitFor polls cond for up to 10 s.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !cond(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("never: " + what)
+		}
+	}
+}
+
+// Review B2 minor 1: a second relay-move while one runs is refused at once (move_running), so it never holds the
+// other of the two command slots — link-status, which digi-mcp watches a move with, still answers.
+func TestRelayMoveSecondMoveIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
+	n := newMoveNet(t)
+	hub, vm := n.relay(t, hubName), n.relay(t, vmName)
+	vm.current.Store(false) // the first move waits its 10 s for current:true
+	priv, kr := team(t, 1)
+	b, old := movePaired(t, n, hub, kr, nil)
+	vm.knows(hub, "groopy-tsdc-link")
+
+	type answered struct {
+		res  moveResult
+		exit int
+		err  error
+	}
+	first := make(chan answered, 1)
+	go func() {
+		res, exit, err := tryRelayMove(old, priv, b, "groopy-tsdc-link", "wss://"+vmName+"/link")
+		first <- answered{res, exit, err}
+	}()
+	vm.next(t) // the first move is under way
+	start := time.Now()
+	res, exit := relayMoveOn(t, old, priv, b, "groopy-tsdc-link", "wss://"+vmName+"/link")
+	if res.Moved || res.Code != CodeMoveRunning || exit != 1 {
+		t.Fatalf("a second move: %+v, exit %d", res, exit)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("a second move was answered after %s, not at once", took)
+	}
+	raw, _ := envelope(priv, "team-1", "groopy-tsdc-link", CommandLinkStatus, nil, nil, time.Now())
+	if _, sa := send(t, old, raw, nil); answerOf(sa).Refusal != "" || answerOf(sa).Exit != 0 {
+		t.Fatalf("link-status during a move: %+v", answerOf(sa))
+	}
+	select {
+	case a := <-first:
+		if a.err != nil || a.res.Code != CodeNotCurrent {
+			t.Fatalf("the first move: %+v %v", a.res, a.err)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the first move never answered")
+	}
+	stayedOn(t, b, old, hub.url())
+}
+
+// Review B2 minor 3: a relay-move that comes while the link is moving on its own (here a GOAWAY from its relay) is
+// carried out from the connection the link moved to — never left on the old one's queue until it times out.
+func TestRelayMoveAskedDuringAnotherMoveIsCarriedOut(t *testing.T) {
+	t.Parallel()
+	n := newMoveNet(t)
+	hub, vm := n.relay(t, hubName), n.relay(t, vmName)
+	priv, kr := team(t, 1)
+	b, old := movePaired(t, n, hub, kr, func(c *Config) { c.MoveWait = 20 * time.Second })
+	vm.knows(hub, "groopy-tsdc-link")
+
+	hold := make(chan struct{})
+	hub.mu.Lock()
+	hub.hold = hold
+	hub.mu.Unlock()
+	reqs := hub.reqs.Load()
+	_ = linkproto.WriteJSONFrame(old.ctl, linkproto.Control{T: linkproto.CtlGoAway, Reason: "test"})
+	waitFor(t, "the link dials its relay again (its own move)", func() bool { return hub.reqs.Load() > reqs })
+
+	type answered struct {
+		res  moveResult
+		exit int
+		err  error
+	}
+	done := make(chan answered, 1)
+	start := time.Now()
+	go func() {
+		res, exit, err := tryRelayMove(old, priv, b, "groopy-tsdc-link", "wss://"+vmName+"/link")
+		done <- answered{res, exit, err}
+	}()
+	// the preflight reached the new relay: the command took the old connection as the one to move from
+	waitFor(t, "relay-move's preflight", func() bool { return vm.reqs.Load() >= 2 })
+	hub.mu.Lock()
+	hub.hold = nil
+	hub.mu.Unlock()
+	close(hold) // the link's own move ends on a new connection to the hub
+	own := hub.next(t)
+
+	var a answered
+	select {
+	case a = <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("no answer")
+	}
+	if a.err != nil || !a.res.Moved || a.exit != 0 {
+		t.Fatalf("answer %+v, exit %d, %v", a.res, a.exit, a.err)
+	}
+	if took := time.Since(start); took > 15*time.Second {
+		t.Fatalf("answered after %s", took)
+	}
+	next := vm.next(t)
+	if c := b.link.current(); c == nil || c.epoch != next.epoch {
+		t.Fatalf("the link serves %+v, want the new relay's epoch %d", c, next.epoch)
+	}
+	if st, _ := b.store.LoadState(); st.Relay != vm.url() {
+		t.Fatalf("link.yaml names %q", st.Relay)
+	}
+	select {
+	case <-own.goAway:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection the link had moved to never got a GOAWAY")
+	}
+}
+
+// Review B2 minor 4: already_there needs link.yaml to name the target too; when it names another relay, the move runs
+// (make-before-break to the same relay) and link.yaml names the target again.
+func TestRelayMoveAlreadyThereOnlyWhenLinkYamlAgrees(t *testing.T) {
+	t.Parallel()
+	n := newMoveNet(t)
+	vm := n.relay(t, vmName)
+	priv, kr := team(t, 1)
+	b, old := movePaired(t, n, vm, kr, nil)
+	st, _ := b.store.LoadState()
+	st.Relay = DefaultRelay // someone put the Hub back in link.yaml: the next reconnect would go there
+	if err := b.store.SaveState(st); err != nil {
+		t.Fatal(err)
+	}
+
+	res, exit := relayMoveOn(t, old, priv, b, "groopy-tsdc-link", "wss://"+vmName+"/link")
+	if !res.Moved || res.Code != "" || exit != 0 {
+		t.Fatalf("answer %+v, exit %d", res, exit)
+	}
+	next := vm.next(t)
+	if st, _ := b.store.LoadState(); st.Relay != vm.url() {
+		t.Fatalf("link.yaml names %q", st.Relay)
+	}
+	if c := b.link.current(); c == nil || c.epoch != next.epoch {
+		t.Fatalf("the link serves %+v", c)
+	}
 }

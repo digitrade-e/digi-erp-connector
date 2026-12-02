@@ -98,7 +98,8 @@ type Link struct {
 	moveMu  sync.Mutex
 	movedAt time.Time
 
-	relayMoveMu sync.Mutex // relay-move: one at a time (commands_relay.go)
+	relayMoveMu sync.Mutex    // relay-move: one at a time (commands_relay.go)
+	moveReqs    chan *moveReq // relay-move's request, taken by whichever serve loop runs
 
 	logMu    sync.Mutex
 	loggedAt map[string]time.Time // logEvery
@@ -218,7 +219,7 @@ func New(cfg Config) *Link {
 		cfg.MoveWait = defaultMoveWait
 	}
 	l := &Link{cfg: cfg, cmdSlots: make(chan struct{}, 2), dataSlots: make(chan struct{}, 64),
-		policySlots: make(chan struct{}, 1), autoKick: make(chan struct{}, 1)}
+		policySlots: make(chan struct{}, 1), autoKick: make(chan struct{}, 1), moveReqs: make(chan *moveReq, 1)}
 	l.status.started = cfg.Now()
 	return l
 }
@@ -239,7 +240,7 @@ type conn struct {
 	url     string // the relay URL it dialled: link.yaml's, or the default
 	ctlMu   sync.Mutex
 	ctl     net.Conn
-	move    chan *moveReq // a move to a new connection: goaway, not_current, relay-move (plan 103)
+	move    chan *moveReq // a move to a new connection the link makes itself: goaway, not_current
 	liveAns chan bool
 	// policies: the relay opened a policy stream on this connection (plan 088), so it takes report streams; the box
 	// opens one on no other connection (an older relay closes a connection whose box opens a second stream).
@@ -349,15 +350,14 @@ func (l *Link) serve(ctx context.Context, c *conn) {
 		case req = <-c.move:
 			// A relay that asks to move on every round trip would have the box open TLS and WebSocket connections
 			// without end, each old one held while a stream stays open: one move per 30 s at most (review 2026-11-15).
-			// A relay-move is signed, one at a time, and never queued again: it is not held back.
-			if req.url == "" {
-				l.moveMu.Lock()
-				wait := 30*time.Second - l.cfg.Now().Sub(l.movedAt)
-				l.moveMu.Unlock()
-				if wait > 0 {
-					sleep(ctx, wait)
-				}
+			l.moveMu.Lock()
+			wait := 30*time.Second - l.cfg.Now().Sub(l.movedAt)
+			l.moveMu.Unlock()
+			if wait > 0 {
+				sleep(ctx, wait)
 			}
+		case req = <-l.moveReqs:
+			// relay-move (plan 103): signed, one at a time and never queued again, so not held back
 		case <-rotate.C:
 			req = &moveReq{reason: "rotation"}
 		}

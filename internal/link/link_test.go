@@ -113,6 +113,7 @@ type fakeRelay struct {
 	name      string // the public name a TLS stand-in answers for (commands_relay_test.go); "" = its address
 	mu        sync.Mutex
 	codes     map[string]string // normalized pair code → box id
+	hold      chan struct{}     // when set, a handshake waits until it is closed
 	pending   map[string]linkproto.BoxPublic
 	confirmed map[string]linkproto.BoxPublic
 	conns     chan *relayConn
@@ -154,6 +155,12 @@ func (r *fakeRelay) handle(w http.ResponseWriter, req *http.Request) {
 	c, err := websocket.Accept(w, req, nil)
 	if err != nil {
 		return
+	}
+	r.mu.Lock()
+	hold := r.hold
+	r.mu.Unlock()
+	if hold != nil {
+		<-hold
 	}
 	ctx := context.Background()
 	ch, _ := linkproto.NewChallenge(rand.Reader, "relay-1")

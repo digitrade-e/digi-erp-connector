@@ -29,7 +29,8 @@ const CommandRelayMove = "relay-move"
 const (
 	CodeMoveTargetRefused = "move_target_refused" // not wss://<a relay's own name>/link
 	CodeMoveSpecInvalid   = "spec_invalid"        // stdin is not {"relay":"..."}
-	CodeAlreadyThere      = "already_there"       // the box is connected to that relay (exit 0)
+	CodeAlreadyThere      = "already_there"       // the box is connected to that relay and link.yaml names it (exit 0)
+	CodeMoveRunning       = "move_running"        // another relay-move is in progress: refused at once
 	CodePreflightFailed   = "preflight_failed"    // the preflight against the target has a STOP (checks)
 	CodeNotConnected      = "not_connected"       // no connection to move from
 	CodeDialFailed        = "dial_failed"
@@ -131,8 +132,11 @@ func (l *Link) relayMoveCheck(stdin []byte) moveResult {
 	if err != nil {
 		return moveResult{Code: CodeMoveTargetRefused}
 	}
-	// a mutex of its own: the serve loop holds moveMu for its throttle
-	l.relayMoveMu.Lock()
+	// A mutex of its own (the serve loop holds moveMu for its throttle), never waited for: a second move waiting here
+	// would hold the other of the two command slots, and link-status — what a move is watched with — would be refused.
+	if !l.relayMoveMu.TryLock() {
+		return moveResult{Code: CodeMoveRunning, To: target}
+	}
 	defer l.relayMoveMu.Unlock()
 	res := moveResult{To: target}
 	if busy, _ := runningTicket(l.upgradeDataDir(), l.cfg.Now()); busy {
@@ -141,7 +145,7 @@ func (l *Link) relayMoveCheck(stdin []byte) moveResult {
 	}
 	st, err := l.cfg.Store.LoadState()
 	if err != nil || st.UnknownKeys() {
-		res.Code = "state_unreadable" // a rewrite would drop the key the link does not know
+		res.Code = codeStateUnreadable // a rewrite would drop the key the link does not know
 		return res
 	}
 	cur := l.current()
@@ -150,7 +154,9 @@ func (l *Link) relayMoveCheck(stdin []byte) moveResult {
 		return res
 	}
 	res.From = withoutCredentials(cur.url)
-	if same, err := validMoveTarget(cur.url); err == nil && same == target {
+	// already there: connected to the target, and link.yaml names it — else the next reconnect would go elsewhere,
+	// and the move runs (to the same relay, make-before-break) to put it right
+	if sameRelay(cur.url, target) && sameRelay(st.RelayURL(), target) {
 		res.Code = CodeAlreadyThere
 		return res
 	}
@@ -158,7 +164,13 @@ func (l *Link) relayMoveCheck(stdin []byte) moveResult {
 		res.Code, res.Checks = CodePreflightFailed, checks
 		return res
 	}
-	return l.handOverMove(cur, res)
+	return l.handOverMove(res)
+}
+
+// sameRelay says whether url is target (canonical, validMoveTarget's) once made canonical too.
+func sameRelay(url, target string) bool {
+	c, err := validMoveTarget(url)
+	return err == nil && c == target
 }
 
 // preflightMove is setup's preflight against target, without its administrator and Windows checks (PlatformPreflight):
@@ -171,17 +183,19 @@ func (l *Link) preflightMove(st State, target string) []Check {
 	return Preflight(context.Background(), env)
 }
 
-// handOverMove gives the move to the serve loop of cur and waits for its answer, at most Config.MoveWait; then it
-// cancels the move and answers move_timeout — unless the serve loop is already saving link.yaml, whose answer comes
-// within moveSettle. The answer leaves over this command's stream, on the old connection: drain waits for it.
-func (l *Link) handOverMove(cur *conn, res moveResult) moveResult {
+// handOverMove gives the move to the serve loop and waits for its answer, at most Config.MoveWait; then it cancels the
+// move and answers move_timeout — unless the serve loop is already saving link.yaml, whose answer comes within
+// moveSettle. The request goes to the link, not to a connection: whichever serve loop runs takes it, so a move the link
+// is making on its own meanwhile (rotation, a relay's GOAWAY) never strands it. The answer leaves over this command's
+// stream, on the connection it came on: drain waits for it.
+func (l *Link) handOverMove(res moveResult) moveResult {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	req := &moveReq{ctx: ctx, url: res.To, reason: CommandRelayMove, done: make(chan moveResult, 1)}
 	timer := time.NewTimer(l.cfg.MoveWait)
 	defer timer.Stop()
 	select {
-	case cur.move <- req:
+	case l.moveReqs <- req:
 	case <-timer.C:
 		res.Code = CodeMoveTimeout // never handed over: nothing to call off
 		return res
@@ -209,9 +223,13 @@ func (l *Link) handOverMove(cur *conn, res moveResult) moveResult {
 func (l *Link) moveTo(ctx context.Context, old *conn, req *moveReq) *conn {
 	res := moveResult{From: withoutCredentials(old.url), To: req.url}
 	defer func() { req.done <- res }()
+	if req.ctx.Err() != nil { // the command stopped waiting before this loop took it: nothing is dialled
+		res.Code = CodeMoveTimeout
+		return nil
+	}
 	st, err := l.cfg.Store.LoadState()
 	if err != nil || st.UnknownKeys() || st.Box == "" {
-		res.Code = "state_unreadable"
+		res.Code = codeStateUnreadable
 		return nil
 	}
 	st.Relay = req.url

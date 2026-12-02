@@ -462,7 +462,8 @@ service, goes to the new relay, because each dial reads `link.yaml` again.
 | `spec_invalid` | stdin is not `{"relay":"..."}` |
 | `upgrade_running` | an upgrade ticket is pending (its setup is about to stop this service) |
 | `state_unreadable` | `link.yaml` does not read, or names a key this build does not know (a rewrite would drop it) |
-| `already_there` | (exit 0) the box is connected to that relay already; nothing is dialled |
+| `already_there` | (exit 0) the box is connected to that relay and `link.yaml` names it; nothing is dialled (connected there but `link.yaml` names another relay: the move runs, to the same relay, and puts `link.yaml` right) |
+| `move_running` | another `relay-move` is in progress: refused at once, so the other command slot stays free (`link-status`, to watch the move with) |
 | `preflight_failed` | the preflight against the target (setup's checks without the administrator and Windows ones: proxy, DNS, the way out, HTTPS, TLS, clock, WebSocket) has a STOP; `checks` has every line with its fix |
 | `box_unknown`, `box_disabled`, `pending_confirmation`, `box_key_changed` | the new relay refused the box (import it there first); `dial_failed` for any other failed dial |
 | `not_current` | the new relay took the connection but did not say `current:true` within 10 s: the new connection is closed |
@@ -470,8 +471,10 @@ service, goes to the new relay, because each dial reads `link.yaml` again.
 | `move_timeout` | the move did not finish within 90 s: it is called off, and a success after that is never saved |
 | `not_connected` | the link had no connection to move from |
 
-A refused move is **never tried again on its own**: no retry, no loop against a relay that refuses the box. The
-command is one at a time, and is not held back by the 30 s limit on the moves a relay asks for (it is signed). Which
+A refused move is **never tried again on its own**: no retry, no loop against a relay that refuses the box. One runs at
+a time (a second is refused `move_running`), and it is not held back by the 30 s limit on the moves a relay asks for
+(it is signed). A `relay-move` that comes while the link is moving on its own (its daily rotation, a relay's GOAWAY)
+waits for that move and then runs from the connection the link moved to. Which
 caller URLs point where, and the order of the steps (callers first, the box second), is plan 103 §2: the box moves only
 after every caller already reaches the new relay.
 
