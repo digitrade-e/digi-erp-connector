@@ -209,7 +209,7 @@ func TestNoShellOnADomainController(t *testing.T) {
 func TestTheShellOnADomainControllerWhereTheOptInSaysSo(t *testing.T) {
 	for _, role := range []int{4, 5} {
 		sb := newShellBox(t, role, false)
-		if err := sb.store.SaveShellOptIn(ShellOptIn{Enabled: true, EnabledBy: `GROOPYdmin`, EnabledAt: "2026-12-03T10:00:00Z", DomainController: true}); err != nil {
+		if err := sb.store.SaveShellOptIn(ShellOptIn{Enabled: true, EnabledBy: `BOX\admin`, EnabledAt: "2026-12-03T10:00:00Z", DomainController: true}); err != nil {
 			t.Fatal(err)
 		}
 		raw, stdin, _ := sb.shellEnvelope(t, sb.shellPriv, "shell-1", []byte("hostname"))
