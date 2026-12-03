@@ -90,6 +90,12 @@ const
   StopWaitSeconds = 180;
   ScServiceDoesNotExist = 1060;
 
+var
+  // FirstInstall: no connector was on this server before this setup (read in
+  // PrepareToInstall, before any file is copied). Only then does setup turn the
+  // remote shell on: an upgrade of an existing client never does.
+  FirstInstall: Boolean;
+
 // QueryService runs "sc query" for the service. Exists is false when it is not
 // installed. Stopped is true when its STATE is STOPPED.
 procedure QueryService(const Name: String; var Exists: Boolean; var Stopped: Boolean);
@@ -142,6 +148,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  FirstInstall := (not FileExists(ExpandConstant('{app}\{#LinkExe}'))) and
+    (not DirExists(ExpandConstant('{commonappdata}\digi-erp-connector\link')));
   // The link first: it may be running a command that is restarting the daemon.
   if not StopServiceAndWait('{#LinkService}') then
   begin
@@ -274,8 +282,9 @@ end;
 
 // The remote shell (plan 094) on a first install: the client's administrator runs setup
 // and has agreed that Digitrade configures this server from afar, also on a domain
-// controller (the owner's decision, 2026-12-03). --unless-decided leaves an on or off
-// recorded before alone, so an upgrade never turns on a shell a client turned off.
+// controller (the owner's decision, 2026-12-03). Only a first install (FirstInstall: no
+// connector here before): an upgrade of an existing client never turns it on, and
+// --unless-decided leaves an on or off recorded before alone anyway.
 // /NOSHELL skips it. Turn it off any time: digi-erp-connector-link.exe shell off.
 procedure TurnShellOnFirstInstall();
 var
@@ -286,6 +295,11 @@ begin
   if ExpandConstant('{param:NOSHELL|}') <> '' then
   begin
     Log('link shell: /NOSHELL, not turned on');
+    Exit;
+  end;
+  if not FirstInstall then
+  begin
+    Log('link shell: an upgrade of an existing connector, left as it is');
     Exit;
   end;
   OutFile := ExpandConstant('{tmp}\link-shell.txt');
