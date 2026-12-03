@@ -91,6 +91,13 @@ server turns it on**, and it is built so that turning it on is the only way in:
   configures the server from afar: setup runs `shell on --domain-controller --unless-decided`, which writes the opt-in
   only where no on/off was recorded before — an upgrade never turns on a shell the client turned off. `/NOSHELL` skips
   it; `shell off` turns it off any time.
+- **A Digitrade lock (DIG-1760).** Digitrade can keep the shell on for one box with a signed **shell lock** — a
+  team-key-signed, per-box directive delivered over the same policy channel, held in `link\shell-lock.json` with a seq
+  floor in the secret store. While a valid lock is held the box runs the shell whatever `shell.yaml` says (even off,
+  even on a domain controller), and `shell off` on the server is refused (`shell status` shows `LOCKED ON by
+  Digitrade`). Only Digitrade removes it, with a higher-seq unlock. Deleting the file cannot replay an old lock (the
+  floor), and a reboot keeps it (the file and the auto-starting service). It never lets a script run on its own: a run
+  still needs a shell-key signature.
 - **Its own key.** A shell command must be signed by a **shell key**, compiled into this release apart from the team
   key, with its own generation floor: the team key (which signs every other command) cannot run the shell, and a shell
   key runs nothing but the shell. Its private half is held by one person at Digitrade, on their own machine, never in a

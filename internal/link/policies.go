@@ -412,6 +412,14 @@ func (l *Link) acceptDelivery(raw []byte) (refused []linkproto.ReportRefusal, ch
 			l.cfg.Log.Warn(fmt.Sprintf("link: %d policy(ies) of a delivery refused before verification (last: %s)", unverified, lastUnverified))
 		})
 	}
+	// Shell locks (DIG-1760) have their own store and seq floor, written by acceptShellLocks; a changed one is worth a
+	// report and a scheduler kick like a policy.
+	if lockChanged, lerr := l.acceptShellLocks(st.Box, d.ShellLocks, minEpoch); lerr != nil {
+		l.cfg.Log.Error("link: saving the shell lock", lerr)
+	} else if lockChanged {
+		changed = true
+		l.cfg.Log.Info("link: a shell lock was accepted (DIG-1760)")
+	}
 	if !changed {
 		return refused, false, nil // the same policies again (the relay's hourly delivery): nothing to write
 	}

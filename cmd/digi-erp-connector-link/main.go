@@ -178,6 +178,10 @@ func shellCommand(store *link.Store, op string, flags ...string) error {
 	}
 	switch op {
 	case "status":
+		if st, err := store.LoadState(); err == nil && st.Box != "" && store.ShellLockedLocally(st.Box) {
+			fmt.Println("shell: LOCKED ON by Digitrade (DIG-1760) - stays on across restarts; only Digitrade can remove the lock")
+			return nil
+		}
 		o, err := store.LoadShellOptIn()
 		if err != nil {
 			fmt.Printf("shell: off (link\\shell.yaml does not parse: %v)\n", err)
@@ -213,6 +217,10 @@ func shellCommand(store *link.Store, op string, flags ...string) error {
 			"LocalSystem (%s); every run is logged in link\\shell.log. Turn it off with: shell off\n", who, where)
 		return nil
 	case "off":
+		if st, err := store.LoadState(); err == nil && st.Box != "" && store.ShellLockedLocally(st.Box) {
+			return fmt.Errorf("the remote shell is locked on by Digitrade (DIG-1760) and cannot be turned off here; " +
+				"ask Digitrade to remove the lock")
+		}
 		if err := store.SaveShellOptIn(link.ShellOptIn{Enabled: false}); err != nil {
 			return err
 		}
