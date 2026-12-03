@@ -79,12 +79,16 @@ type guardedFolder struct {
 	// params are the importer's other files, read with it (review R4-4): has.exe's parameter file
 	params []string
 
-	trusted  map[string]bool // documents.trustedWriters, none where an importer runs (review T1)
-	enforced bool            // behind the link and typed: refused while writable or unknown
-	state    guardState
-	why      string
-	checked  time.Time
-	checking bool // a read is in flight (at most one per folder)
+	trusted map[string]bool // documents.trustedWriters, none where an importer runs (review T1)
+	// accepted are the order importer's writers a person accepted (config hasImporterAcceptedWriters, lower-case):
+	// not counted, any other still is (the owner's decision, 2026-12-03)
+	accepted       map[string]bool
+	acceptedLogged bool
+	enforced       bool // behind the link and typed: refused while writable or unknown
+	state          guardState
+	why            string
+	checked        time.Time
+	checking       bool // a read is in flight (at most one per folder)
 }
 
 // FolderGuard is the daemon's view of the document folders' writers.
@@ -115,8 +119,15 @@ func NewFolderGuard(cfg config.Config, linked bool, writers func(string) ([]data
 	g := &FolderGuard{writers: writers, fileWriters: fileWriters, log: log, now: time.Now, readTimeout: FolderReadTimeout, folders: map[string]*guardedFolder{}}
 	for key, files := range map[string][]string{KeyOrderImporter: cfg.OrderImporterFiles(), KeyReceiptImporter: cfg.ReceiptImporterFiles()} {
 		if len(files) > 0 && fileWriters != nil {
-			g.folders[key] = &guardedFolder{f: config.WriteFolder{Name: "the " + strings.TrimPrefix(key, "importer:") + " importer", Path: files[0]},
+			gf := &guardedFolder{f: config.WriteFolder{Name: "the " + strings.TrimPrefix(key, "importer:") + " importer", Path: files[0]},
 				params: files[1:], file: true, enforced: linked}
+			if key == KeyOrderImporter && len(cfg.HasImporterAcceptedWriters) > 0 {
+				gf.accepted = map[string]bool{}
+				for _, w := range cfg.HasImporterAcceptedWriters {
+					gf.accepted[strings.ToLower(strings.TrimSpace(w))] = true
+				}
+			}
+			g.folders[key] = gf
 			g.order = append(g.order, key)
 		}
 	}
@@ -264,7 +275,7 @@ func (g *FolderGuard) startCheckLocked(key string) {
 func (g *FolderGuard) check(key string) {
 	g.mu.Lock()
 	f := g.folders[key]
-	path, name, trusted, file, params := f.f.Path, f.f.Name, f.trusted, f.file, f.params
+	path, name, trusted, file, params, accepted := f.f.Path, f.f.Name, f.trusted, f.file, f.params, f.accepted
 	g.mu.Unlock()
 
 	type result struct {
@@ -276,8 +287,27 @@ func (g *FolderGuard) check(key string) {
 	go func() {
 		var r result
 		if file {
-			r.who, r.err = g.fileWriters(path) // an importer: nobody exempt
-			for _, p := range params {         // review R4-4: and the parameter file it is handed
+			var all []string
+			all, r.err = g.fileWriters(path) // an importer: nobody exempt but the writers a person accepted
+			var ok []string
+			for _, w := range all {
+				if accepted[strings.ToLower(strings.TrimSpace(w))] {
+					ok = append(ok, w)
+				} else {
+					r.who = append(r.who, w)
+				}
+			}
+			if len(ok) > 0 {
+				g.mu.Lock()
+				first := !f.acceptedLogged
+				f.acceptedLogged = true
+				g.mu.Unlock()
+				if first {
+					g.log.Warn(fmt.Sprintf("FOLDER CHECK: %s (%s) can be changed by %s, accepted by a person (hasImporterAcceptedWriters): "+
+						"it runs as LocalSystem; any other writer refuses it again", name, path, strings.Join(ok, ", ")))
+				}
+			}
+			for _, p := range params { // review R4-4: and the parameter file it is handed
 				if r.err != nil {
 					break
 				}

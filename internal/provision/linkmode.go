@@ -144,9 +144,17 @@ func validateImporterLinked(imp *ImporterSpec, systemDirs []string) *Refusal {
 	if imp == nil {
 		return nil
 	}
-	if imp.AllowWritable {
-		return refuse(CodeImporterNotERP, "leave allowWritable out: behind the link the importer is one only administrators can change",
-			"allowWritable is refused behind the link: the importer runs as LocalSystem once per order")
+	if imp.AllowWritable && len(imp.AcceptedWriters) == 0 {
+		return refuse(CodeImporterNotERP, "name the accounts a person accepted in acceptedWriters, as discover's importerWriters lists them",
+			"allowWritable behind the link needs acceptedWriters: the importer runs as LocalSystem once per order")
+	}
+	if !imp.AllowWritable && len(imp.AcceptedWriters) > 0 {
+		return refuse(CodeSpecInvalid, "send acceptedWriters with allowWritable only", "acceptedWriters without allowWritable")
+	}
+	for _, w := range imp.AcceptedWriters {
+		if strings.TrimSpace(w) == "" || len(w) > 256 || hasControl(w) {
+			return refuse(CodeSpecInvalid, "name each account as discover's importerWriters lists it", "acceptedWriters entry %q is not an account name", w)
+		}
 	}
 	switch imp.Mode {
 	case "hasExe":

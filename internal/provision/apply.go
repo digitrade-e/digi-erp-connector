@@ -492,13 +492,56 @@ func (a *applier) checkImporterWriters() error {
 			continue
 		}
 		if a.s.Importer != nil && a.s.Importer.AllowWritable {
-			a.warn("importer_writable: %s can be changed by %s, and the connector runs it as LocalSystem", p, strings.Join(who, ", "))
+			// Behind the link only the accounts a person accepted (acceptedWriters; the owner's decision,
+			// 2026-12-03): another one refuses, and the daemon refuses again when one appears later.
+			if LinkMode(a.dir) {
+				if extra := notAccepted(who, a.s.Importer.AcceptedWriters); len(extra) > 0 {
+					return refuse(CodeImporterWritable, "accept them too (acceptedWriters, as discover's importerWriters lists them), or let only the administrators change it",
+						"%s can also be changed by %s, which acceptedWriters does not name", p, strings.Join(extra, ", "))
+				}
+			}
+			a.warn("importer_writable: %s can be changed by %s, and the connector runs it as LocalSystem (accepted)", p, strings.Join(who, ", "))
 			continue
 		}
 		return refuse(CodeImporterWritable, "let only the administrators change it and its folder, or set importer.allowWritable once a human accepted the risk",
 			"%s can be changed by %s, and the connector would run it as LocalSystem for every order", p, strings.Join(who, ", "))
 	}
 	return nil
+}
+
+// acceptedWriters are the importer's accepted writers as config.yaml keeps
+// them: sorted, once each; none without allowWritable.
+func acceptedWriters(imp *ImporterSpec) []string {
+	if imp == nil || !imp.AllowWritable || len(imp.AcceptedWriters) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, w := range imp.AcceptedWriters {
+		w = strings.TrimSpace(w)
+		if k := strings.ToLower(w); w != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, w)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// notAccepted are the writers in who that accepted does not name (compared
+// case-insensitively, as Windows compares account names).
+func notAccepted(who, accepted []string) []string {
+	ok := map[string]bool{}
+	for _, w := range accepted {
+		ok[strings.ToLower(strings.TrimSpace(w))] = true
+	}
+	var out []string
+	for _, w := range who {
+		if !ok[strings.ToLower(strings.TrimSpace(w))] {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // checkOrderNumbers: the order counter lives in sendOrderDir. A new folder

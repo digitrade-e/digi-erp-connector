@@ -30,12 +30,12 @@ func TestCheckImportUser(t *testing.T) {
 		"not found":        {nil, ImportUserNotFound, "קוד עובד לא קיים"},
 		"other user kind":  {[]importUserRow{{UseFID: 59, UsSCreat: 5, UssSort: 1, DataImport: 1}}, ImportUserRefused, "UsSCreat 5"},
 		"no permission":    {[]importUserRow{{UseFID: 59, UsSCreat: 1, UssSort: 1}}, ImportUserRefused, "לייבא"},
-		// NotActive is reported, never refused: no import script reads it (GROOPY's user 59 has it set and imports)
+		// NotActive is reported, never refused: no import script reads it (a live box's import user has it set and imports)
 		"not active": {[]importUserRow{{UseFID: 59, NotActive: 1, UsSCreat: 1, UssSort: 1, DataImport: 1}}, ImportUserOK, ""},
 		"ambiguous":  {[]importUserRow{good, {UseFID: 60, UsSCreat: 1, UssSort: 1, DataImport: 1}}, ImportUserRefused, "2 Users rows"},
 	} {
 		f := &fakeImportUsers{rows: c.rows}
-		got, err := CheckImportUser(context.Background(), f, "דיגיטרייד")
+		got, err := CheckImportUser(context.Background(), f, "משתמש")
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -45,7 +45,7 @@ func TestCheckImportUser(t *testing.T) {
 		if c.reason != "" && !strings.Contains(strings.Join(got.Reasons, "|"), c.reason) {
 			t.Errorf("%s: reasons %q lack %q", name, got.Reasons, c.reason)
 		}
-		if len(f.asked) != 1 || f.asked[0] != "דיגיטרייד" {
+		if len(f.asked) != 1 || f.asked[0] != "משתמש" {
 			t.Errorf("%s: asked %q", name, f.asked)
 		}
 	}

@@ -125,6 +125,9 @@ type ConfigFacts struct {
 	HasMoveRefusedOrders    bool   `json:"hasMoveRefusedOrders"`
 	HasOrderPrecheck        bool   `json:"hasOrderPrecheck"`
 	HasRunLogDir            string `json:"hasRunLogDir,omitempty"`
+	// HasImporterAcceptedWriters are the order importer's writers a person accepted (importer.acceptedWriters):
+	// behind the link the importer runs while every writer is one of them.
+	HasImporterAcceptedWriters []string `json:"hasImporterAcceptedWriters,omitempty"`
 	// Options are the values OptionsSpec sets, as config.yaml holds them now,
 	// so a plan can show "was -> becomes" (plan 068 §13.5.1, contract 0).
 	Options *OptionsFacts `json:"options"`
@@ -506,6 +509,8 @@ func configFacts(cfg config.Config, raw []byte) *ConfigFacts {
 		HasMoveRefusedOrders:    cfg.HasMoveRefusedOrders,
 		HasOrderPrecheck:        cfg.HasOrderPrecheck,
 		HasRunLogDir:            cfg.HasRunLogDir,
+
+		HasImporterAcceptedWriters: cfg.HasImporterAcceptedWriters,
 	}
 	if d := strings.TrimSpace(cfg.SendOrderDir); d != "" {
 		if info, err := os.Stat(d); err == nil && info.IsDir() {

@@ -69,6 +69,12 @@ var List = []Feature{
 	// plan 103 (v1.0.54): the box moves to another relay make-before-break on a signed command (internal/link
 	// commands_relay.go).
 	{Name: "relay_move", Commands: []string{"relay-move"}},
+	// The owner's decision (2026-12-03): behind the link an order importer others can change runs once a person
+	// accepted its writers by name (importer.acceptedWriters, kept as hasImporterAcceptedWriters).
+	{Name: "importer_accepted_writers", Inputs: []string{"orders.importer.acceptedWriters", "apply.importer.acceptedWriters"}},
+	// The owner's decision (2026-12-03): the remote shell on a domain controller where its opt-in says so, and setup
+	// turning the shell on on a first install.
+	{Name: "shell_dc", Other: "the remote shell on a domain controller where its opt-in (link shell.yaml) says domainController (shell on --domain-controller); setup runs shell on --domain-controller --unless-decided on a first install"},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.

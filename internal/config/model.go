@@ -163,6 +163,15 @@ type Config struct {
 	// The BAT is executed from its own directory so relative paths inside it
 	// (e.g. -p"digi.bat") resolve correctly.
 	HasBatFile string `yaml:"hasBatFile"`
+	// HasImporterAcceptedWriters are the accounts besides the administrators a
+	// person accepted may change the order importer (hasBatFile or hasExePath),
+	// as Writers names them ("Everyone", "BUILTIN\Users"): behind the link the
+	// daemon runs it while every writer is one of these, and refuses it again
+	// when another appears (the owner's decision, 2026-12-03; digi-brain
+	// decisions). Written only by the signed orders/apply commands with
+	// importer.allowWritable and acceptedWriters; never by the GUI. A build
+	// before it ignores the key and refuses the importer (fails closed).
+	HasImporterAcceptedWriters []string `yaml:"hasImporterAcceptedWriters,omitempty"`
 	// HasImportTimeoutSeconds caps one run of the order importer (hasBatFile
 	// or hasExePath): when it passes, the importer's whole process tree is
 	// killed (cmd.exe and has.exe) and the next order can go. 0 (the default)

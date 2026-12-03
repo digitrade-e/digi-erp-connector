@@ -27,7 +27,7 @@ const usage = `digi-erp-connector-link — the connector's outbound link to Digi
   digi-erp-connector-link pair <CODE>   store a pairing code from Digitrade; prints the fingerprint to read back to them
   digi-erp-connector-link fingerprint   print this server's key fingerprint
   digi-erp-connector-link status        print the relay, the box id and whether commands are on
-  digi-erp-connector-link shell on|off|status   the remote shell (plan 094): off unless an administrator here turns it on
+  digi-erp-connector-link shell on [--domain-controller] [--unless-decided]|off|status   the remote shell (plan 094): off unless an administrator here turns it on (setup does on a first install)
   digi-erp-connector-link version       print the build
   digi-erp-connector-link preflight     check this server can reach Digitrade, the way the service will (setup runs it)
   digi-erp-connector-link run           run in the foreground (the service does this itself)
@@ -87,11 +87,11 @@ func main() {
 		fmt.Printf("relay:       %s\nbox:         %s\ncommands:    %s\nauto-update: %s\nfingerprint: %s\n", st.RelayURL(), box, onOff(st.AdminOn()),
 			autoOnOff(st.AutoUpgradeOn()), k.Public().Fingerprint())
 	case "shell":
-		if len(args) != 2 {
+		if len(args) < 2 {
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
 		}
-		exitOn(shellCommand(m.Store(), args[1]))
+		exitOn(shellCommand(m.Store(), args[1], args[2:]...))
 	case "preflight":
 		// Writes nothing: no keys, no link.yaml. Exit 0 ready, 3 with warnings, 1 a STOP.
 		st, err := m.Store().LoadState()
@@ -161,10 +161,27 @@ func exitOn(err error) {
 }
 
 // shellCommand turns the remote shell (plan 094) on or off for this server, or says whether it is on. It is the only
-// writer of link\shell.yaml: a person at the server, as an administrator (the data directory admits no one else).
-func shellCommand(store *link.Store, op string) error {
+// writer of link\shell.yaml: a person at the server, as an administrator (the data directory admits no one else), or
+// setup run by one. "on" takes --domain-controller (also on a domain controller: the owner's decision, 2026-12-03)
+// and --unless-decided (only when no on/off is recorded yet: setup on a first install, never over a client's off).
+func shellCommand(store *link.Store, op string, flags ...string) error {
+	dc, unlessDecided := false, false
+	for _, f := range flags {
+		switch {
+		case op == "on" && f == "--domain-controller":
+			dc = true
+		case op == "on" && f == "--unless-decided":
+			unlessDecided = true
+		default:
+			return fmt.Errorf("shell %s does not take %q (on takes --domain-controller and --unless-decided)", op, f)
+		}
+	}
 	switch op {
 	case "status":
+		if st, err := store.LoadState(); err == nil && st.Box != "" && store.ShellLockedLocally(st.Box) {
+			fmt.Println("shell: LOCKED ON by Digitrade (DIG-1760) - stays on across restarts; only Digitrade can remove the lock")
+			return nil
+		}
 		o, err := store.LoadShellOptIn()
 		if err != nil {
 			fmt.Printf("shell: off (link\\shell.yaml does not parse: %v)\n", err)
@@ -174,20 +191,36 @@ func shellCommand(store *link.Store, op string) error {
 			fmt.Println("shell: off")
 			return nil
 		}
-		fmt.Printf("shell: ON since %s, turned on by %s\n", o.EnabledAt, o.EnabledBy)
+		dcNote := ""
+		if o.DomainController {
+			dcNote = ", also on a domain controller"
+		}
+		fmt.Printf("shell: ON since %s, turned on by %s%s\n", o.EnabledAt, o.EnabledBy, dcNote)
 		return nil
 	case "on":
+		if unlessDecided && store.ShellOptInRecorded() {
+			fmt.Println("shell: left as it is (on or off was already decided on this server)")
+			return nil
+		}
 		who := "unknown"
 		if u, err := user.Current(); err == nil {
 			who = u.Username
 		}
-		if err := store.SaveShellOptIn(link.ShellOptIn{Enabled: true, EnabledBy: who, EnabledAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+		if err := store.SaveShellOptIn(link.ShellOptIn{Enabled: true, EnabledBy: who, EnabledAt: time.Now().UTC().Format(time.RFC3339), DomainController: dc}); err != nil {
 			return err
 		}
+		where := "never on a domain controller"
+		if dc {
+			where = "also if this server is a domain controller, where LocalSystem is the whole domain"
+		}
 		fmt.Printf("shell: ON, turned on by %s. Digitrade's shell key can now run any PowerShell script on this server as\n"+
-			"LocalSystem (never on a domain controller); every run is logged in link\\shell.log. Turn it off with: shell off\n", who)
+			"LocalSystem (%s); every run is logged in link\\shell.log. Turn it off with: shell off\n", who, where)
 		return nil
 	case "off":
+		if st, err := store.LoadState(); err == nil && st.Box != "" && store.ShellLockedLocally(st.Box) {
+			return fmt.Errorf("the remote shell is locked on by Digitrade (DIG-1760) and cannot be turned off here; " +
+				"ask Digitrade to remove the lock")
+		}
 		if err := store.SaveShellOptIn(link.ShellOptIn{Enabled: false}); err != nil {
 			return err
 		}
