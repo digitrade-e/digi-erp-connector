@@ -185,6 +185,11 @@ Recover delivers the receipt.
 others can write to behind the link — and `ensureFolders` creates a missing one private (owner Administrators, SYSTEM
 and Administrators only). `restore <changeSet>` undoes both ([provisioning.md](provisioning.md#receipts-orders-those-settings-alone)).
 
+**A typed folder or the receipt folder** (digi-mcp G-259, features `documents_folders` / `receipts_folders`): the same,
+on `documents` (`lockdown: ["<key>"]`, `ensureFolders: ["<key>"]`) and on `receipts` (`lockdown: ["sendReceiptDir"]`,
+`ensureFolders: ["sendReceiptDir"]`). A receipt folder bound through `documents.receipts` is locked down by its key on
+`documents`.
+
 **Lock a folder down by hand** (background, for a box without the link: a stricter, simpler recipe than the command's
 masking — it replaces the folder's DACL instead of lowering it; an elevated prompt; the path is an example):
 

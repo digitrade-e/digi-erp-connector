@@ -25,11 +25,11 @@ same way in an elevated PowerShell. The code is
 | `db [--check] --spec -` | `{"version":1,"changeSet","db":{…},"admin"?:{"user","password"},"assumeIdle"?,"expect"?}` | Changes the database login and settings only, or turns the database off — the API credential is not restated (below) | `config.yaml`, the DB secret, the SQL login |
 | `service [--check] --spec -` | `{"version":1,"changeSet","dependOn"?:[…],"recovery"?:true}` | The daemon service's SQL Server dependencies and recovery actions only; no restart (below) | the service |
 | `firewall-remove [--check] --spec -` | `{"version":1,"changeSet","names":[…]}` | Removes inbound rules this tool made (the connector's group); allowed behind the link (below) | the firewall |
-| `receipts [--check] --spec -` | `{"version":1,"changeSet","sendReceiptDir"?,"hasReceiptBatFile"?,"hasReceiptParamFile"?,"receiptCardNames"?,"allowWritable"?,"assumeIdle"?,"expect"?}` | The receipt settings only (below) | `config.yaml` |
+| `receipts [--check] --spec -` | `{"version":1,"changeSet","sendReceiptDir"?,"hasReceiptBatFile"?,"hasReceiptParamFile"?,"receiptCardNames"?,"allowWritable"?,"ensureFolders"?,"lockdown"?,"carryOver"?,"assumeIdle"?,"expect"?}` | The receipt settings only (below); from the G-259 build it also creates the receipt folder privately and locks one others can write to down before binding it (feature `receipts_folders`, below) | `config.yaml` |
 | `orders [--check] --spec -` | `{"version":1,"changeSet","sendOrderDir"?,"importer"?,"sendOrderPickupDir"?,"sendOrderFormat"?,"hasImportTimeoutSeconds"?,"hasMoveRefusedOrders"?,"hasOrderPrecheck"?,"hasRunLogDir"?,"ensureFolders"?,"lockdown"?,"carryOver"?,"assumeIdle"?,"expect"?}` | The order settings only, model (a) included; from v1.0.50 it also creates its missing folders privately and locks down one others can write to before binding it (below) | `config.yaml`, the order counter; the folders it creates; a lock-down's ACLs and `DataDir\folder-acl\<sha256>.json` |
 | `receipt-seed <N>` | none | Creates the receipt number store with N as the next receipt (write-if-absent; below) | `receipts\receiptNumber.json` |
 | `counters [--check] --spec -` | `{"version":1,"changeSet","op":"create\|range\|start-from\|retire","key",…}` | Named counters (plan 087): create one (or adopt today's order counter / receipt store in place), set its range, move it forward, retire it (below) | `config.yaml`; a counter's store (never back) |
-| `documents [--check] --spec -` | `{"version":1,"changeSet","folders"?:{"<key>":{…}\|null},"receipts"?:{"folder"?,"counter"?},"assumeIdle"?,"expect"?}` | Typed folders a documentRule names, and the receipts' folder and counter (plan 087, below) | `config.yaml` |
+| `documents [--check] --spec -` | `{"version":1,"changeSet","folders"?:{"<key>":{…}\|null},"receipts"?:{"folder"?,"counter"?},"ensureFolders"?,"lockdown"?,"carryOver"?,"assumeIdle"?,"expect"?}` | Typed folders a documentRule names, and the receipts' folder and counter (plan 087, below); from the G-259 build it also creates typed folders privately and locks one others can write to down before setting or binding it (feature `documents_folders`, below) | `config.yaml` |
 | `inflight [--check] --spec -` | `{"version":1,"changeSet","kind":"orders"\|"receipts","historyId"\|"number","expect":"reserved"\|"retryable","resolve":"fail"\|"done"}` (+ `assumeIdle`?; the check needs only `kind` and the key) | Resolves ONE unfinished order or receipt index entry as failed or done (plan 087 review R6, v1.0.32, below) | that entry; `DataDir\format-floor` (a receipt resolved as failed) |
 | `folder-acl [--check] --spec -` | `{"version":1,"changeSet","op":"lockdown","folders":["<key>"\|"sendOrderDir"\|"pickup"\|"sendReceiptDir",…]}` or `{…,"op":"restore","folder","preimage":"<sha256>"}` (+ `acceptUnreadable`? — accepted, unused since v1.0.32 —, `assumeIdle`?, `expect`?) | Locks a document folder down — only SYSTEM, Administrators and the trusted writers write — or puts back what a lock-down recorded (plan 087 review R1c, below) | the folder's and its entries' owner and DACL; `DataDir\folder-acl\<sha256>.json` |
 | `masofon-profile [--check] --spec -` | `{"version":1,"changeSet","name","importType":"6"\|"118","user","avoidDouble":"YES"\|"NO","replace"?,"expectIniSha256"(apply)}` | A Masofon import profile for the connector's order file, without Masofon2.exe: the user checked in the company database, then `masofon.ini`'s `[commands]` and `[commandsV2]` lines and the BAT beside has.exe (below) | `masofon.ini` (+ `.bak`), `<name>.bat`; pre-image `masofon-profile\<changeSet>\` |
@@ -389,6 +389,23 @@ restart only on change, the proof with the box's own credential, the rollback). 
     their pre-images, the folders it created removed — and `restore <changeSet>` does the same, keeping (and naming:
     `folder_kept:`) a created folder that holds a file. The service restarts after either: the daemon reads the folders'
     ACLs at its start.
+- **`receipts`' and `documents`' own folders** (features `receipts_folders`, `documents_folders`; digi-mcp G-259 —
+  BFL's `herp` as a typed folder, GROOPY's folders under `C:\`). The same two options as `orders`', with the same
+  creation, lock-down, pre-image and restore, for the other two commands that bind a folder the connector writes
+  documents into. Until then a typed folder or a receipt folder others can write to could be neither bound
+  (`folder_writable`) nor locked down first (`folder_unknown`), and a missing one was refused (`folder_missing`,
+  `receipt_dir_missing`).
+  - `receipts`: `ensureFolders` / `lockdown` name `sendReceiptDir` only — the receipt folder this command binds. A
+    receipt folder the `documents` command bound (`documents.receipts.folder`) is a typed folder: naming
+    `sendReceiptDir` then is `folder_unknown`, and its fix names the typed folder's key.
+  - `documents`: `ensureFolders` / `lockdown` name typed folder keys of the target config — ones this input sets, or
+    ones it keeps (a receipt binding's key included) — never a path. A key spelled `pickup` is refused (`spec_invalid`):
+    `folder-acl` reads that name as the orders' pickup folder, so the lock-down's pre-image could not be named again.
+    The pre-image goes to `folder-acl`'s store under the key; once set, `folder-acl restore {"folder": "<key>",
+    "preimage"}` takes it.
+  - Nothing else moves: a folder Users or Everyone can write to is still refused unless it is locked down first, and
+    `allowWritable` stays refused behind the link. An older box refuses the fields (`spec_invalid`: the input does not
+    decode); digi-mcp checks the feature first.
 
 **The scope of `folder_writable`** (review R1a): `orders`, `receipts` and `documents` refuse only a folder the
 command *adds, moves* (a new path), or newly makes typed or bound. Every other folder the box writes documents into

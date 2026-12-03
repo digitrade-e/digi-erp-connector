@@ -103,18 +103,26 @@ type folderCreate struct {
 	levels     []string
 }
 
-// planCreates finds, for each folder ensureFolders names, the levels of its path that are missing, after the path
-// passed the document folder rules: nothing for a folder that exists, a refusal for a file where a folder goes.
+// planCreates finds, for each folder the orders command's ensureFolders names, the levels of its path that are
+// missing (planCreatesFor).
 func (a *applier) planCreates(names []string) error {
+	return a.planCreatesFor(names, func(role string) string { return orderFolderPath(a.tgt, role) },
+		"set the folder in the same command (sendOrderDir, sendOrderPickupDir), or leave it out of ensureFolders", CodeSendOrderDirMissing)
+}
+
+// planCreatesFor finds, for each folder an ensureFolders names, the levels of its path that are missing, after the path
+// passed the document folder rules: nothing for a folder that exists, a refusal for a file where a folder goes
+// (fileCode). pathOf is the folder's path in the TARGET config ("" when it has none: unknownFix says how to set it) —
+// the orders command's roles, the receipts command's sendReceiptDir, the documents command's typed keys (G-259).
+func (a *applier) planCreatesFor(names []string, pathOf func(string) string, unknownFix, fileCode string) error {
 	for _, role := range names {
-		p := orderFolderPath(a.tgt, role)
+		p := pathOf(role)
 		if p == "" {
-			return refuse(CodeFolderUnknown, "set the folder in the same command (sendOrderDir, sendOrderPickupDir), or leave it out of ensureFolders",
-				"ensureFolders names %s, but this command leaves the box with no such folder", role)
+			return refuse(CodeFolderUnknown, unknownFix, "ensureFolders names %s, but this command leaves the box with no such folder", role)
 		}
 		if info, err := os.Stat(p); err == nil {
 			if !info.IsDir() {
-				return refuse(CodeSendOrderDirMissing, "name a folder, not a file", "%s %s is a file", role, p)
+				return refuse(fileCode, "name a folder, not a file", "%s %s is a file", role, p)
 			}
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {

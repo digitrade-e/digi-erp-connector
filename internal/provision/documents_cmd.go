@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,6 +49,16 @@ type DocumentsInput struct {
 	TrustedWriters *[]string `json:"trustedWriters,omitempty"`
 	AssumeIdle     bool      `json:"assumeIdle,omitempty"`
 	Expect         *Expect   `json:"expect,omitempty"`
+	// EnsureFolders and Lockdown (digi-mcp G-259, feature documents_folders)
+	// name typed folder keys of the target config — never a path — as the
+	// orders command's name its roles (documents_folders.go): a folder
+	// created private when missing; a folder locked down as folder-acl's
+	// lockdown does, before it is set or bound, when others can write to it
+	// (instead of folder_writable). CarryOver is folder-acl's carryOver. Both
+	// are in the change set's pre-image.
+	EnsureFolders []string `json:"ensureFolders,omitempty"`
+	Lockdown      []string `json:"lockdown,omitempty"`
+	CarryOver     bool     `json:"carryOver,omitempty"`
 }
 
 // FolderInput is one typed folder (config.FolderConfig).
@@ -82,8 +93,17 @@ func (in DocumentsInput) Validate(linked bool, systemDirs []string) *Refusal {
 	if r := validateHeader(in.Version, in.ChangeSet, in.Expect); r != nil {
 		return r
 	}
-	if len(in.Folders) == 0 && in.Receipts == nil && in.TrustedWriters == nil {
+	if len(in.Folders) == 0 && in.Receipts == nil && in.TrustedWriters == nil && len(in.EnsureFolders) == 0 && len(in.Lockdown) == 0 {
 		return refuse(CodeSpecInvalid, "name at least one folder, the receipts binding, or trustedWriters", "the input changes nothing")
+	}
+	if r := validDocumentFolders("ensureFolders", in.EnsureFolders); r != nil {
+		return r
+	}
+	if r := validDocumentFolders("lockdown", in.Lockdown); r != nil {
+		return r
+	}
+	if in.CarryOver && len(in.Lockdown) == 0 {
+		return refuse(CodeSpecInvalid, "leave carryOver out, or name the folders to lock down", "carryOver is lockdown's")
 	}
 	if ws := in.TrustedWriters; ws != nil {
 		if len(*ws) > config.MaxTrustedWriters {
@@ -237,6 +257,18 @@ func (a *applier) resolveTrustedWriters(names []string) ([]config.TrustedWriter,
 // unfinished work uses, nor the receipt binding, changes under it
 // (documentsIdle).
 func (a *applier) checkDocuments(in DocumentsInput) error {
+	// digi-mcp G-259: the folders this command creates, before the checks that
+	// refuse a missing one; a lockdown names a folder of the target config.
+	pathOf := func(k string) string { return documentFolderPath(a.tgt, k) }
+	if err := a.planCreatesFor(in.EnsureFolders, pathOf, "set the folder in the same command (folders), or leave it out of ensureFolders", CodeFolderMissing); err != nil {
+		return err
+	}
+	for _, k := range in.Lockdown {
+		if pathOf(k) == "" {
+			return refuse(CodeFolderUnknown, "set the folder in the same command (folders), or leave it out of lockdown",
+				"lockdown names %s, but this command leaves the box with no such folder", k)
+		}
+	}
 	for _, k := range sortedFolderKeys(in.Folders) {
 		f := in.Folders[k]
 		if f == nil {
@@ -246,31 +278,43 @@ func (a *applier) checkDocuments(in DocumentsInput) error {
 			continue
 		}
 		p := strings.TrimSpace(f.Path)
-		fi, err := os.Lstat(p)
-		switch {
-		case err != nil:
-			return refuse(CodeFolderMissing, "create the folder the ERP's importer reads (the connector never creates it)", "folder %s: %s is not a folder on this machine", k, p)
-		case fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0:
-			return refuse(CodeFolderReparse, "name the folder itself, not a link or junction to it", "folder %s: %s is a link or a junction", k, p)
-		case !fi.IsDir():
-			return refuse(CodeFolderMissing, "name a folder", "folder %s: %s is not a folder", k, p)
+		// digi-mcp G-259: a folder ensureFolders makes is not there yet;
+		// planCreatesFor judged its path (the data directory, T3, a reparse
+		// point on the way).
+		if !a.willCreate(p) {
+			fi, err := os.Lstat(p)
+			switch {
+			case err != nil:
+				return refuse(CodeFolderMissing, "create the folder the ERP's importer reads, or name it in ensureFolders", "folder %s: %s is not a folder on this machine", k, p)
+			case fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0:
+				return refuse(CodeFolderReparse, "name the folder itself, not a link or junction to it", "folder %s: %s is a link or a junction", k, p)
+			case !fi.IsDir():
+				return refuse(CodeFolderMissing, "name a folder", "folder %s: %s is not a folder", k, p)
+			}
+			if inside(p, a.dir) {
+				return refuse(CodeFolderForbidden, "name the folder the ERP's importer reads, outside the connector's data directory", "folder %s: %s is in the data directory", k, p)
+			}
+			// Review T3: no reparse point on the way to it (link or WinRM); behind
+			// the link, none of the folders a document folder may not be in or hold.
+			if LinkMode(a.dir) {
+				if err := a.folderPathRefusal("folder "+k, p); err != nil {
+					return err
+				}
+			} else if at, err := a.env.Sys.ReparsePointOn(p); err != nil || at != "" {
+				return refuse(CodeFolderReparse, "name the folder by its real path: no junction, link or mount point on the way to it",
+					"folder %s (%s): %s is a junction, a link or a mount point (%v)", k, p, at, err)
+			}
 		}
-		if inside(p, a.dir) {
-			return refuse(CodeFolderForbidden, "name the folder the ERP's importer reads, outside the connector's data directory", "folder %s: %s is in the data directory", k, p)
-		}
-		// Review T3: no reparse point on the way to it (link or WinRM); behind
-		// the link, none of the folders a document folder may not be in or hold.
-		if LinkMode(a.dir) {
-			if err := a.folderPathRefusal("folder "+k, p); err != nil {
+		switch old, ok := a.cur.Documents.Folders[k]; {
+		case slices.Contains(in.Lockdown, k):
+			// digi-mcp G-259: locked down before it is set (moved or not),
+			// never refused for its writers.
+			if err := a.lockdownForBinding(k, p, in.CarryOver); err != nil {
 				return err
 			}
-		} else if at, err := a.env.Sys.ReparsePointOn(p); err != nil || at != "" {
-			return refuse(CodeFolderReparse, "name the folder by its real path: no junction, link or mount point on the way to it",
-				"folder %s (%s): %s is a junction, a link or a mount point (%v)", k, p, at, err)
-		}
-		// Review R1a: refused only for a folder the command adds, or moves; a
-		// folder set again where it was is reported, not refused.
-		if old, ok := a.cur.Documents.Folders[k]; !ok || !sameFolder(old.Path, p) {
+		case !ok || !sameFolder(old.Path, p):
+			// Review R1a: refused only for a folder the command adds, or
+			// moves; a folder set again where it was is reported, not refused.
 			if err := a.checkFolderWriters("folder "+k, p, in.AllowWritable); err != nil {
 				return err
 			}
@@ -279,10 +323,15 @@ func (a *applier) checkDocuments(in DocumentsInput) error {
 	// The receipt folder a binding newly names (another key, or its path moved).
 	if k := strings.TrimSpace(a.tgt.Documents.Receipts.Folder); k != "" && a.tgt.ReceiptDir() != "" &&
 		(k != strings.TrimSpace(a.cur.Documents.Receipts.Folder) || !sameFolder(a.cur.ReceiptDir(), a.tgt.ReceiptDir())) &&
-		!a.folderChecked[folderKey(a.tgt.ReceiptDir())] {
+		!a.folderChecked[folderKey(a.tgt.ReceiptDir())] && !slices.Contains(in.Lockdown, k) {
 		if err := a.checkFolderWriters("folder "+k, a.tgt.ReceiptDir(), in.AllowWritable); err != nil {
 			return err
 		}
+	}
+	// digi-mcp G-259: the folders lockdown names that the input keeps (the
+	// receipt binding's among them).
+	if err := a.lockdownDocumentFolders(in); err != nil {
+		return err
 	}
 	a.reportWritableFolders(a.tgt)
 	return a.documentsIdle(a.cur, a.tgt)

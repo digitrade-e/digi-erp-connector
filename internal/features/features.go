@@ -75,6 +75,11 @@ var List = []Feature{
 	// The owner's decision (2026-12-03): the remote shell on a domain controller where its opt-in says so, and setup
 	// turning the shell on on a first install.
 	{Name: "shell_dc", Other: "the remote shell on a domain controller where its opt-in (link shell.yaml) says domainController (shell on --domain-controller); setup runs shell on --domain-controller --unless-decided on a first install"},
+	// digi-mcp G-259: the documents command (typed folder keys) and the receipts command (sendReceiptDir) create
+	// their missing folders privately and lock down a folder others can write to before they bind it, as the orders
+	// command does (orders_folders), both undone by restore <changeSet>.
+	{Name: "documents_folders", Inputs: []string{"documents.ensureFolders", "documents.lockdown", "documents.carryOver"}},
+	{Name: "receipts_folders", Inputs: []string{"receipts.ensureFolders", "receipts.lockdown", "receipts.carryOver"}},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.
