@@ -50,6 +50,7 @@ func buildTarget(cur config.Config, s Spec, dataDir, dbUser string) config.Confi
 		case "bat":
 			t.HasBatFile = strings.TrimSpace(imp.HasBatFile)
 		}
+		t.HasImporterAcceptedWriters = acceptedWriters(imp)
 	}
 
 	t.Auth.Username = s.Auth.Username

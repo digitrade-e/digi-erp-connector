@@ -272,6 +272,30 @@ begin
   Result := RunPreflight();
 end;
 
+// The remote shell (plan 094) on a first install: the client's administrator runs setup
+// and has agreed that Digitrade configures this server from afar, also on a domain
+// controller (the owner's decision, 2026-12-03). --unless-decided leaves an on or off
+// recorded before alone, so an upgrade never turns on a shell a client turned off.
+// /NOSHELL skips it. Turn it off any time: digi-erp-connector-link.exe shell off.
+procedure TurnShellOnFirstInstall();
+var
+  OutFile: String;
+  Output: AnsiString;
+  ResultCode: Integer;
+begin
+  if ExpandConstant('{param:NOSHELL|}') <> '' then
+  begin
+    Log('link shell: /NOSHELL, not turned on');
+    Exit;
+  end;
+  OutFile := ExpandConstant('{tmp}\link-shell.txt');
+  if not Exec(ExpandConstant('{cmd}'), '/C ""' + ExpandConstant('{app}\{#LinkExe}') +
+              '" shell on --domain-controller --unless-decided > "' + OutFile + '" 2>&1"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    ResultCode := -1;
+  LoadStringFromFile(OutFile, Output);
+  Log('link shell: exit ' + IntToStr(ResultCode) + ': ' + String(Output));
+end;
+
 // After the files are in and before [Run] starts the services: store the code. The
 // fingerprint it prints is what the person reads to Digitrade to confirm the pairing.
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -282,6 +306,7 @@ var
 begin
   if CurStep <> ssPostInstall then
     Exit;
+  TurnShellOnFirstInstall();
   Code := PairCode();
   if Code = '' then
     Exit;

@@ -10,7 +10,7 @@ this server                                           Digitrade (Google Cloud)
 digi-erp-connector-link ── wss://link.digitrade-admin.org ──► relay ◄── ERP-manager, the shop: /c/<box>/api/...
   ├─ data streams  → 127.0.0.1:<apiListen> (the connector)            ◄── digi-mcp: signed commands
   ├─ command streams → digi-erp-connector-provision.exe <fixed command>
-  └─ shell (plan 094) → powershell.exe, only where an administrator here turned it on, never on a domain controller
+  └─ shell (plan 094) → powershell.exe, only where an administrator here turned it on (setup does on a first install; on a domain controller only with --domain-controller)
 ```
 
 ## What it is
@@ -84,8 +84,13 @@ server turns it on**, and it is built so that turning it on is the only way in:
 - **Off by default.** `digi-erp-connector-link shell on` (an administrator, on this server) turns it on and records who
   and when in `link\shell.yaml`; `shell off` turns it off; `shell status` says which. No command from Digitrade can
   write that file. `admin: false` in `link.yaml` refuses it as it refuses every command.
-- **Never on a domain controller.** The link refuses the shell on a server whose domain role is a domain controller
-  (`shell_refused_dc`), whatever the setting: LocalSystem there would be the whole domain.
+- **On a domain controller only when the opt-in says so.** LocalSystem there is the whole domain. The link refuses the
+  shell on a domain controller (`shell_refused_dc`) unless it was turned on with `shell on --domain-controller`
+  (`domainController: true` in `link\shell.yaml`; the owner's decision, 2026-12-03).
+- **Setup turns it on, on a first install.** The client's administrator runs setup and has agreed that Digitrade
+  configures the server from afar: setup runs `shell on --domain-controller --unless-decided`, which writes the opt-in
+  only where no on/off was recorded before — an upgrade never turns on a shell the client turned off. `/NOSHELL` skips
+  it; `shell off` turns it off any time.
 - **Its own key.** A shell command must be signed by a **shell key**, compiled into this release apart from the team
   key, with its own generation floor: the team key (which signs every other command) cannot run the shell, and a shell
   key runs nothing but the shell. Its private half is held by one person at Digitrade, on their own machine, never in a
@@ -120,7 +125,8 @@ server turns it on**, and it is built so that turning it on is the only way in:
   every command is refused and logged.
 - **The remote shell** is off unless you turn it on: `digi-erp-connector-link shell on|off|status`
   (as an administrator). With it on, Digitrade can run any PowerShell script here as LocalSystem; each run is in
-  `link\shell.log` and the Event Log. It never runs on a domain controller. [§ The remote shell](#the-remote-shell-plan-094).
+  `link\shell.log` and the Event Log. Setup turns it on on a first install (`/NOSHELL` skips that); on a domain
+  controller it runs only when turned on with `--domain-controller`. [§ The remote shell](#the-remote-shell-plan-094).
 - **Every command** is logged to `link.log` (same folder) and to the Windows **Event Log** (Application, source
   `digi-erp-connector-link`): what ran, for which change set, by whom, and how it ended.
 - **Remove it:** uninstall the connector, or stop and delete the service; its key goes with the data directory.

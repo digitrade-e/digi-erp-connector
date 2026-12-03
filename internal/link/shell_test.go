@@ -204,6 +204,31 @@ func TestNoShellOnADomainController(t *testing.T) {
 	}
 }
 
+// The owner's decision (2026-12-03): an administrator who turned the shell on with --domain-controller opens it on a
+// domain controller too; a plain "on" there still refuses.
+func TestTheShellOnADomainControllerWhereTheOptInSaysSo(t *testing.T) {
+	for _, role := range []int{4, 5} {
+		sb := newShellBox(t, role, false)
+		if err := sb.store.SaveShellOptIn(ShellOptIn{Enabled: true, EnabledBy: `GROOPYdmin`, EnabledAt: "2026-12-03T10:00:00Z", DomainController: true}); err != nil {
+			t.Fatal(err)
+		}
+		raw, stdin, _ := sb.shellEnvelope(t, sb.shellPriv, "shell-1", []byte("hostname"))
+		_, sa := send(t, sb.rc, raw, stdin)
+		if a := answerOf(sa); a.Refusal != "" || sb.shell.count() != 1 {
+			t.Fatalf("role %d with --domain-controller: refusal %q, ran %d", role, a.Refusal, sb.shell.count())
+		}
+		// off again: refused as a domain controller, not run
+		if err := sb.store.SaveShellOptIn(ShellOptIn{Enabled: false, DomainController: true}); err != nil {
+			t.Fatal(err)
+		}
+		raw, stdin, _ = sb.shellEnvelope(t, sb.shellPriv, "shell-1", []byte("hostname"))
+		_, sa = send(t, sb.rc, raw, stdin)
+		if a := answerOf(sa); a.Refusal != CodeShellRefusedDC || sb.shell.count() != 1 {
+			t.Fatalf("role %d turned off: refusal %q, ran %d", role, a.Refusal, sb.shell.count())
+		}
+	}
+}
+
 func TestTheShellsScriptMustBeSealed(t *testing.T) {
 	sb := newShellBox(t, 3, true)
 	script := []byte("hostname")

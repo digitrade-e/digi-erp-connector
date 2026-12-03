@@ -42,3 +42,35 @@ func TestShellOnOffAtTheServer(t *testing.T) {
 		t.Fatal("an unknown op passed")
 	}
 }
+
+// Setup on a first install: on --domain-controller --unless-decided records the domain-controller opt-in where nothing
+// was decided, and leaves an off (or on) recorded before alone — an upgrade never turns on a shell a client turned off.
+func TestShellOnFromSetup(t *testing.T) {
+	store := &link.Store{Dir: t.TempDir(), Secrets: memSecrets{}}
+	if err := shellCommand(store, "on", "--domain-controller", "--unless-decided"); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := store.LoadShellOptIn(); err != nil || !o.Enabled || !o.DomainController {
+		t.Fatalf("a first install: %+v %v", o, err)
+	}
+	if err := shellCommand(store, "off"); err != nil {
+		t.Fatal(err)
+	}
+	if err := shellCommand(store, "on", "--domain-controller", "--unless-decided"); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := store.LoadShellOptIn(); o.Enabled {
+		t.Fatal("an upgrade turned on a shell the client had turned off")
+	}
+	if err := shellCommand(store, "on", "--domain-controller"); err != nil { // a person at the server decides again
+		t.Fatal(err)
+	}
+	if o, _ := store.LoadShellOptIn(); !o.Enabled || !o.DomainController {
+		t.Fatalf("on by hand: %+v", o)
+	}
+	for _, bad := range [][]string{{"off", "--domain-controller"}, {"on", "--everything"}} {
+		if err := shellCommand(store, bad[0], bad[1:]...); err == nil {
+			t.Errorf("shell %v passed", bad)
+		}
+	}
+}

@@ -355,8 +355,12 @@ restart only on change, the proof with the box's own credential, the rollback). 
   `sendOrderPickupDir` (`""` off) and `sendOrderFormat` (`official` / `legacy`; required with a pickup folder —
   the daemon's `ValidateOrders`). `sendOrderDir` and the pickup folder must be ones only the administrators can write
   to (`folder_writable`, plan 087 review M1; a top-level `allowWritable` accepts them over WinRM — the importer keeps
-  `importer.allowWritable`). Behind the link: `apply`'s importer rules, folders outside the system folders, never
-  `allowWritable`.
+  `importer.allowWritable`). Behind the link: `apply`'s importer rules, folders outside the system folders, never the
+  top-level `allowWritable`. `importer.allowWritable` behind the link needs `importer.acceptedWriters` — the accounts a
+  person accepted, as discover's `importerWriters` lists them (the owner's decision, 2026-12-03): a writer the list
+  misses refuses (`importer_writable`), the list is kept in `config.yaml` (`hasImporterAcceptedWriters`, reported by
+  discover), and the daemon runs the order importer while every writer is one of them — another appearing refuses it
+  again (`IMPORTER_WRITABLE`). An importer set without `allowWritable` clears the list. Receipts: never behind the link.
   The order importer's run and check, each left out kept: `hasImportTimeoutSeconds` (0 = no cap, or 30–3600),
   `hasMoveRefusedOrders`, `hasOrderPrecheck` (opt-in switches, tenant decisions) and `hasRunLogDir` (Masofon2's
   error-log folder, absolute, `""` = `masofon.ini`'s `ErrDataPath`; outside the system folders behind the link) —

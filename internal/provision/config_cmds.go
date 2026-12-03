@@ -352,6 +352,7 @@ func ApplyOrders(ctx context.Context, env Env, in OrdersInput, check bool) (*App
 			case "bat":
 				t.HasBatFile = strings.TrimSpace(imp.HasBatFile)
 			}
+			t.HasImporterAcceptedWriters = acceptedWriters(imp)
 		}
 		setTrimmed(&t.SendOrderPickupDir, in.SendOrderPickupDir)
 		setTrimmed(&t.SendOrderFormat, in.SendOrderFormat)

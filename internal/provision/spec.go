@@ -170,6 +170,13 @@ type ImporterSpec struct {
 	// LocalSystem, so it is their code run as SYSTEM. Set it only once a
 	// human has accepted that.
 	AllowWritable bool `json:"allowWritable,omitempty"`
+	// AcceptedWriters are the accounts a person accepted may change the
+	// importer, exactly as discover's importerWriters lists them. Behind the
+	// link allowWritable needs them (the owner's decision, 2026-12-03): the
+	// run is refused when someone else can change it too, and the daemon
+	// refuses the importer again when a writer outside them appears. They are
+	// kept in config.yaml (hasImporterAcceptedWriters).
+	AcceptedWriters []string `json:"acceptedWriters,omitempty"`
 }
 
 // AuthSpec is the connector's one credential — what erp-manager and the
