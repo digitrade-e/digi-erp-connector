@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/digitrade-e/digi-erp-connector/internal/config"
 )
@@ -49,7 +50,7 @@ type RestoreInput struct {
 // (a credential only moves forward): when the config before and after the
 // restore both log in as it, its current password is kept, since SQL Server
 // knows no other.
-func Restore(ctx context.Context, env Env, in RestoreInput) (*ApplyResult, error) {
+func Restore(ctx context.Context, env Env, in RestoreInput) (_ *ApplyResult, err error) {
 	res := &ApplyResult{ChangeSet: in.ChangeSet, Steps: []Step{}}
 	if !changeSetRe.MatchString(in.ChangeSet) {
 		return res, refuse(CodeChangeSetID, "use the change set's id", "changeSet is not a valid id")
@@ -136,13 +137,19 @@ func Restore(ctx context.Context, env Env, in RestoreInput) (*ApplyResult, error
 		return res, refuse(CodeWriteFailed, `see "The service will not start" in docs/troubleshooting.md`,
 			"the data directory could not be protected, so nothing was written: %v", err)
 	}
+	for _, l := range newerFolderChangeSets(dir, p) { // review of #44: restores are not ordered across change sets
+		a.warn("folder_restore_order: %s — this restore puts back what %s found, under that newer change; restore the newer change set first if its change should go too (unless it was restored already)", l, in.ChangeSet)
+	}
 	changed, err := putBack(env, p)
 	if err == nil && files { // no file put back: the DB secret is not this restore's
 		err = keepLoginPassword(env, a.cur.DB.User, current)
 	}
-	for _, l := range changed.left {
-		a.warn("folder_kept: the restore left %s, which the change set created", l)
-	}
+	warnFolderRestore(a, changed, "the restore", "the change set")
+	defer func() { // review of #44: said once the rest is back and the service runs on it
+		if ferr := foldersNotRestored(changed); ferr != nil && err == nil {
+			err = refuse(CodeWriteFailed, "put each folder's ACL back by hand from its folder-acl pre-image (folder-acl restore, by its sha256); look at what is at each created folder's path before anything is written there", "%v", ferr)
+		}
+	}()
 	a.step("restore", changed.any(), "pre-image of "+p.m.Created.Format("2006-01-02 15:04:05Z"))
 	if err != nil {
 		return res, refuse(CodeWriteFailed, "restore the rest by hand from provision\\"+in.ChangeSet, "%v", err)
@@ -194,4 +201,34 @@ func Restore(ctx context.Context, env Env, in RestoreInput) (*ApplyResult, error
 		a.warn("the connector answers but its database does not (/api/health: %s): the restored credential may be out of date", proof.Health)
 	}
 	return res, nil
+}
+
+// newerFolderChangeSets names the change sets whose pre-image is newer than p's and that created or locked down a folder
+// p's change set did too (review of #44): a restore of p after one of them puts back what p found, under the newer
+// change. Said, never refused: an undo is never blocked.
+func newerFolderChangeSets(dataDir string, p preimage) []string {
+	if len(p.m.Folders) == 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(provisionDir(dataDir))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == p.m.ChangeSet {
+			continue
+		}
+		q, err := loadPreimage(preimageDir(dataDir, e.Name()))
+		if err != nil || !q.m.Created.After(p.m.Created) {
+			continue
+		}
+		for _, f := range q.m.Folders {
+			if slices.ContainsFunc(p.m.Folders, func(g preFolder) bool { return sameFolder(g.Path, f.Path) }) {
+				out = append(out, fmt.Sprintf("change set %s (pre-image of %s) also changed %s", q.m.ChangeSet, q.m.Created.Format("2006-01-02 15:04:05Z"), f.Path))
+				break
+			}
+		}
+	}
+	return out
 }

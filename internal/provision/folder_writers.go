@@ -86,7 +86,7 @@ func (a *applier) checkFolderWriters(what, path string, allow bool) error {
 // writableFolders entry, never a refusal (review R1a).
 func (a *applier) reportWritableFolders(cfg config.Config) {
 	for _, f := range cfg.WriteFolders() {
-		if a.folderChecked[folderKey(f.Path)] {
+		if a.folderChecked[folderKey(f.Path)] || a.willCreate(f.Path) { // ensureFolders makes it private (review of #44)
 			continue
 		}
 		all, err := a.env.Sys.FolderWriters(f.Path)

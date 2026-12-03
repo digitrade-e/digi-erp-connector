@@ -14,6 +14,7 @@ var featureInputs = map[string]reflect.Type{
 	"apply":      reflect.TypeOf(Spec{}),
 	"orders":     reflect.TypeOf(OrdersInput{}),
 	"receipts":   reflect.TypeOf(ReceiptsInput{}),
+	"documents":  reflect.TypeOf(DocumentsInput{}),
 	"folder-acl": reflect.TypeOf(FolderACLInput{}),
 	"state":      reflect.TypeOf(StateInput{}),
 	"logs":       reflect.TypeOf(LogsInput{}),
