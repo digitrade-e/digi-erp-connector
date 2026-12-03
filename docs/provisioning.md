@@ -406,6 +406,38 @@ restart only on change, the proof with the box's own credential, the rollback). 
   - Nothing else moves: a folder Users or Everyone can write to is still refused unless it is locked down first, and
     `allowWritable` stays refused behind the link. An older box refuses the fields (`spec_invalid`: the input does not
     decode); digi-mcp checks the feature first.
+- **After the review of digi-erp-connector #44** (the three commands' `ensureFolders` / `lockdown`, and `restore`):
+  - **A shared parent is created once.** Each folder's missing levels leave out the ones an earlier folder of the run
+    creates (`C:\digitrade` above two keys), so `check.create` and the write agree. Before, the second mkdir of the
+    parent failed `folder_reparse` and the run rolled back: GROOPY's case.
+  - **Judged before anything is created.** The deepest part of the path that exists is judged where its handle
+    resolves (no SUBST or mapped drive, 8.3 name or link on the way: `folder_reparse`), in WinRM mode as behind the
+    link, on `--check` too. Each created level is judged again after it is made, as before.
+  - **A created folder is private, and the command says so.** `folder_created_private:` names it and the trusted
+    writers (or says none are set): a lock-down never grants, so an importer or scheduler running as another account
+    cannot pick files up there until a person gives that account its own entry. Not said for a folder the connector
+    runs the importer in itself. A folder the run creates is not reported as one whose writers could not be read.
+  - **`write_lost_untrusted:`** — a lock-down that takes write from anyone while no trusted writer is set says so,
+    before anything is written (digi-mcp asks the person to acknowledge it, `acknowledge: "write_lost"`). Not where
+    the connector runs the importer itself (review T1).
+  - **Removed only while it is the same folder.** Each level the run creates is recorded by its file ID the moment it
+    exists (`created-folders.json` in the change set's pre-image and its run's; `manifest.json` `createdIds: true`). A
+    rollback or `restore` removes one only while its ID matches and it is plain and empty; one with no ID recorded was
+    made by someone else mid-run and is kept. A pre-image from an older build is judged by its path, as before. Each
+    folder kept is named (`folder_kept: … (not empty)`, `(not the folder the change set created …)`, `(the change set
+    never recorded creating it …)`).
+  - **Restore says what it skipped and carries on.** A lock-down's entries that were gone or replaced since are named
+    (`folder_acl_skipped:`); a folder whose ACL cannot be put back is named (`folder_not_restored:`) and the rest goes
+    on — the other folders, the firewall rule, the dependencies, the restart — then the restore refuses `write_failed`,
+    naming each one. A rollback does the same and says so in its warning.
+  - **Restores across change sets** are not ordered: restoring a change set after a newer one changed the same folder
+    says so (`folder_restore_order:`), never refuses (an undo is never blocked).
+  - **`state`'s `createdFolders`** (feature `created_folders_state`): each folder a kept change set created
+    (`{changeSet, path, present, same?, writers, error?}`) read again — there, the same folder by its recorded file ID
+    (`same` is absent for an older pre-image), and who besides the administrators can write to it (none: still
+    private). digi-mcp's verify reads it.
+  - A typed folder keyed `pickup`, `sendOrderDir` or `sendReceiptDir` is refused on `documents`' `folders` too
+    (`spec_invalid`; removing one still works): `folder-acl` reads those names as roles.
 
 **The scope of `folder_writable`** (review R1a): `orders`, `receipts` and `documents` refuse only a folder the
 command *adds, moves* (a new path), or newly makes typed or bound. Every other folder the box writes documents into
@@ -885,6 +917,10 @@ when there is none (`executes`: an importer runs in or from it, so `trustedWrite
 `{folder, path, sha256, at, changeSet, entries, error?}` — a lock-down killed before it answered (the link's
 deadline, a crash, a reboot) still leaves the sha256 a `restore` takes; `error` marks a file that no longer matches its
 sha256 or does not decode (its restore is refused).
+`createdFolders` (review of #44, feature `created_folders_state`) lists each folder a kept change set's `ensureFolders`
+created, read again: `{changeSet, path, present, same?, writers, error?}` — `same` false when another folder has its
+path now (or the change set never recorded creating it), absent for an older build's pre-image; `writers` the accounts
+besides the administrators that can write to it (`[]`: still private).
 `orders.folderTestChanged` (review R2) lists the unfinished orders whose rule froze another test flag than their
 folder has now. `counters[].error` is a code (`store_missing`, `store_damaged`, `issued_unreadable`, as `GET /api/counters`) and
 `counters[].detail` its text (review m7).

@@ -80,6 +80,9 @@ var List = []Feature{
 	// command does (orders_folders), both undone by restore <changeSet>.
 	{Name: "documents_folders", Inputs: []string{"documents.ensureFolders", "documents.lockdown", "documents.carryOver"}},
 	{Name: "receipts_folders", Inputs: []string{"receipts.ensureFolders", "receipts.lockdown", "receipts.carryOver"}},
+	// Review of #44: state's createdFolders — each folder a kept change set created, read again (there, the same
+	// folder by its recorded file ID, who besides the administrators can write to it) — for digi-mcp's verify.
+	{Name: "created_folders_state", Other: "state's createdFolders: each folder a kept change set created, read again"},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.

@@ -459,12 +459,31 @@ func (a *applier) planLockdown(name, path string, trusted []string, cfg config.C
 				w.Name, name, path, after)
 		}
 	}
+	// Review of #44: with no trusted writer set, whoever loses write may be the ERP's importer or scheduler (a
+	// non-administrator account): its pick-up stops without a sound. Said before anything is written; digi-mcp asks
+	// the person on the form to acknowledge it. Not where the connector runs the importer itself (review T1): there
+	// the importer is the connector's own service.
+	if len(trusted) == 0 && !cfg.ExecutesIn(path) {
+		var lost []string
+		for _, p := range plan.Principals {
+			if rightsWrite(p.Before) && !rightsWrite(p.After) {
+				lost = append(lost, p.Name)
+			}
+		}
+		if len(lost) > 0 {
+			a.warn("write_lost_untrusted: in folder %s (%s) %s lose write, and no trusted writer is set (documents.trustedWriters): if the ERP's importer or scheduler runs as one of them, it stops picking files up there — "+
+				"name its account in trustedWriters (the documents command) and lock down with carryOver, or have the person responsible accept it", name, path, strings.Join(lost, ", "))
+		}
+	}
 	if a.res.FolderACL == nil {
 		a.res.FolderACL = &FolderACLResult{Op: FolderACLLockdown, Folders: []FolderACLFolder{}}
 	}
 	a.res.FolderACL.Folders = append(a.res.FolderACL.Folders, out)
 	return plannedLockdown{name: name, path: path, trusted: trusted, plan: plan, idx: len(a.res.FolderACL.Folders) - 1}, nil
 }
+
+// rightsWrite says whether a dataacl rights word (full, modify, write, read, special, none) holds any write.
+func rightsWrite(r string) bool { return r == "full" || r == "modify" || r == "write" }
 
 // recordLockdown records pl's pre-image before anything of it is written, and answers its sha256 (also on the answer).
 func (a *applier) recordLockdown(pl plannedLockdown) (string, error) {

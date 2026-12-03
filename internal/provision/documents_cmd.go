@@ -135,6 +135,10 @@ func (in DocumentsInput) Validate(linked bool, systemDirs []string) *Refusal {
 		if f == nil {
 			continue
 		}
+		if folderRoleName(k) { // review of #44: folder-acl would read the key as a role; removing one stays possible
+			return refuse(CodeSpecInvalid, "give the typed folder another key: folder-acl reads "+k+" as a role, so it could never lock the folder down or restore it by its key",
+				"folder key %q is the name of a folder-acl role", k)
+		}
 		p := f.Path
 		if strings.TrimSpace(p) == "" {
 			return refuse(CodeSpecInvalid, "give the folder's absolute path", "folder %s has no path", k)

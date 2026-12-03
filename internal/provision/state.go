@@ -83,10 +83,15 @@ type StateResult struct {
 	// link's deadline, a crash, a reboot) leaves one whose sha256 digi-mcp
 	// never got, and a restore needs it.
 	FolderACL StateFolderACL `json:"folderAcl"`
-	TLS       *StateTLS      `json:"tls,omitempty"`
-	Link      StateLink      `json:"link"`
-	Disk      StateDisk      `json:"disk"`
-	Errors    []string       `json:"errors,omitempty"`
+	// CreatedFolders (review of digi-erp-connector #44, feature created_folders_state) are the folders the change sets
+	// whose pre-images the box keeps created (ensureFolders), each read again: whether it is there, whether it is the
+	// folder the change set created (its file ID as recorded), and who besides the administrators can write to it.
+	// digi-mcp's verify reads them instead of echoing the apply's answer.
+	CreatedFolders []StateCreatedFolder `json:"createdFolders"`
+	TLS            *StateTLS            `json:"tls,omitempty"`
+	Link           StateLink            `json:"link"`
+	Disk           StateDisk            `json:"disk"`
+	Errors         []string             `json:"errors,omitempty"`
 }
 
 // StateWritableFolder is one folder others can write to (config.WriteFolder):
@@ -98,6 +103,70 @@ type StateWritableFolder struct {
 	Writers []string `json:"writers"`
 	Trusted []string `json:"trusted,omitempty"`
 	Error   string   `json:"error,omitempty"`
+}
+
+// StateCreatedFolder is one folder a change set created, read again. Same is nil when the change set's pre-image comes
+// from a build that recorded no file IDs. Writers are the accounts besides the administrators that can write
+// to it: none for a folder that is still private.
+type StateCreatedFolder struct {
+	ChangeSet string   `json:"changeSet"`
+	Path      string   `json:"path"`
+	Present   bool     `json:"present"`
+	Same      *bool    `json:"same,omitempty"`
+	Writers   []string `json:"writers"`
+	Error     string   `json:"error,omitempty"`
+}
+
+// createdFoldersState reads again each folder a kept change set's pre-image says it created.
+func createdFoldersState(sys System, dir string) []StateCreatedFolder {
+	out := []StateCreatedFolder{}
+	entries, err := os.ReadDir(provisionDir(dir))
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		p, err := loadPreimage(preimageDir(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		ids := readCreatedIDs(p.dir)
+		for _, f := range p.m.Folders {
+			if !f.Created {
+				continue
+			}
+			c := StateCreatedFolder{ChangeSet: p.m.ChangeSet, Path: f.Path, Writers: []string{}}
+			info, err := os.Lstat(f.Path)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+			case err != nil:
+				c.Error = err.Error()
+			case !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0:
+				c.Error = "no longer a plain folder"
+			default:
+				c.Present = true
+				if want, ok := ids[folderKey(f.Path)]; ok {
+					got, err := folderID(f.Path)
+					same := err == nil && got == want
+					c.Same = &same
+				} else if p.m.CreatedIDs {
+					same := false // never recorded as created: someone else made it
+					c.Same = &same
+				}
+				ws, err := sys.FolderWriters(f.Path)
+				if err != nil {
+					c.Error = "who can write to it could not be read: " + err.Error()
+				}
+				for _, w := range ws {
+					c.Writers = append(c.Writers, w.Name)
+				}
+			}
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // StateFolderACL is DataDir\folder-acl.
@@ -409,6 +478,7 @@ func State(ctx context.Context, env Env, in StateInput) (*StateResult, error) {
 	}
 	res.WritableFolders = writableFolders(env.Sys, cfg)
 	res.FolderACL = folderACLState(dir)
+	res.CreatedFolders = createdFoldersState(sys, dir)
 	if cfg != nil && cfg.TLS.Enabled() {
 		res.TLS = tlsState(cfg.TLS.CertFile, env.Now())
 	}

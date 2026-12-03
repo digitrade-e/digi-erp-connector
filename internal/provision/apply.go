@@ -1153,19 +1153,22 @@ func (a *applier) fail(cause error) error {
 // least-privilege login's password kept if this run set it and the restored
 // config logs in as it (SQL Server has no other); the service as it was —
 // running on the restored config, or stopped.
-func (a *applier) rollback() error {
+func (a *applier) rollback() (err error) {
 	a.res.RolledBack = true
 	p, err := loadPreimage(runDir(a.dir, a.s.ChangeSet))
 	if err != nil {
 		return fmt.Errorf("read the run's pre-image: %w", err)
 	}
 	back, err := putBack(a.env, p)
+	warnFolderRestore(a, back, "the rollback", "this run")
 	if err != nil {
 		return err
 	}
-	for _, l := range back.left {
-		a.warn("folder_kept: the rollback left %s, which this run created", l)
-	}
+	defer func() { // review of #44: the service is back on the restored config first
+		if err == nil {
+			err = foldersNotRestored(back)
+		}
+	}()
 	// A run that set no DB password (the options command) leaves the secret
 	// putBack restored exactly as it was: keepLoginPassword could only swap in
 	// an older login key.
@@ -1297,18 +1300,44 @@ func (a *applier) carryOrderCounter(from, to string) error {
 	return nil
 }
 
+// warnFolderRestore names what a rollback or a restore (what) left of the folders the change set or run (whose) created
+// or locked down: each folder kept, each lock-down whose entries were skipped, each whose ACL was not put back.
+func warnFolderRestore(a *applier, back restored, what, whose string) {
+	for _, l := range back.left {
+		a.warn("folder_kept: %s left %s, which %s created", what, l, whose)
+	}
+	for _, l := range back.skipped {
+		a.warn("folder_acl_skipped: %s put back the ACLs %s's lock-down found, but not all: %s", what, whose, l)
+	}
+	for _, l := range back.failed {
+		a.warn("folder_not_restored: %s could not put back the ACLs of %s — restore it by hand from its folder-acl pre-image (DataDir\\folder-acl)", what, l)
+	}
+}
+
+// foldersNotRestored is an error naming the lock-downs whose ACLs putBack could not put back, nil when there are none.
+func foldersNotRestored(back restored) error {
+	if len(back.failed) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d folder ACL(s) were not put back, everything else was: %s", len(back.failed), strings.Join(back.failed, "; "))
+}
+
 // restored is what putBack changed. Only files are read by the service, so
 // only they call for a restart.
 type restored struct {
 	files, firewall, service, folders bool
-	// left are the folders a run created that the restore kept (not empty, or no longer a plain folder), with why.
-	left []string
+	// left are the folders a run created that the restore kept (not empty, no longer a plain folder, or another
+	// folder at its path), with why; skipped the lock-downs whose entries were gone or replaced since; failed the
+	// lock-downs whose ACLs were not put back (review of #44: each named, the rest put back all the same).
+	left, skipped, failed []string
 }
 
 func (r restored) any() bool { return r.files || r.firewall || r.service || r.folders }
 
-// putBack restores a pre-image's files, firewall rules and dependencies, then its folders (the orders command's
-// lock-downs and created folders; digi-mcp G-160).
+// putBack restores a pre-image's files, then its folders (the orders, receipts and documents commands' lock-downs and
+// created folders; digi-mcp G-160, G-259), then its firewall rules and dependencies. A folder whose ACL cannot be put
+// back stops nothing (review of #44): it is in the answer's failed, never its error, and the caller finishes its
+// restart before it says so.
 func putBack(env Env, p preimage) (restored, error) {
 	var out restored
 	changed, err := restoreFiles(env.Sys.DataDir(), p)
@@ -1317,10 +1346,8 @@ func putBack(env Env, p preimage) (restored, error) {
 		return out, err
 	}
 	if len(p.m.Folders) > 0 {
-		out.folders, out.left, err = putBackFolders(env, p.m.Folders)
-		if err != nil {
-			return out, err
-		}
+		fr := putBackFolders(env, p.m.Folders, readCreatedIDs(p.dir), p.m.CreatedIDs)
+		out.folders, out.left, out.skipped, out.failed = fr.changed, fr.left, fr.skipped, fr.failed
 	}
 	var rules []preFirewall
 	if p.m.Firewall != nil {

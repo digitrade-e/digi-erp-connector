@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/digitrade-e/digi-erp-connector/internal/config"
+	"github.com/digitrade-e/digi-erp-connector/internal/platform/atomicfile"
+	"github.com/digitrade-e/digi-erp-connector/internal/platform/dataacl"
 )
 
 // digi-mcp G-160 (DIG-1551 GROOPY's C:\digiorders, DIG-1564 BFL's herp): the
@@ -45,6 +47,22 @@ import (
 //     file (an order, the counter).
 //   - --check creates and writes nothing: check.create lists the folders it
 //     would create, folderAcl what each lock-down would change.
+//
+// After the review of digi-erp-connector #44 (G-259):
+//   - a level two folders share (C:\digitrade above two keys) is created once:
+//     each folder's levels leave out the ones an earlier folder of the run
+//     makes, so --check and the write agree;
+//   - the existing part of a path is judged where its handle resolves before
+//     anything is created (a SUBST or mapped drive, an 8.3 name), in WinRM
+//     mode too;
+//   - each folder created is recorded by its file ID (createdIDsFile, in both
+//     pre-images) the moment it exists; a rollback or restore removes one only
+//     while it is that same folder, plain and empty;
+//   - folder_created_private says that a created folder grants nothing, the
+//     trusted writers included: an importer running as another account cannot
+//     reach it;
+//   - putBackFolders carries on past a folder whose ACL cannot be put back,
+//     and names each one left behind, and each lock-down's entries it skipped.
 
 // preFolder is a folder an orders run created or locked down, in the change set's pre-image.
 type preFolder struct {
@@ -114,6 +132,8 @@ func (a *applier) planCreates(names []string) error {
 // passed the document folder rules: nothing for a folder that exists, a refusal for a file where a folder goes
 // (fileCode). pathOf is the folder's path in the TARGET config ("" when it has none: unknownFix says how to set it) —
 // the orders command's roles, the receipts command's sendReceiptDir, the documents command's typed keys (G-259).
+// A level an earlier folder of the run creates is not listed again (two keys under one new C:\digitrade: review of
+// #44), and the part of the path that exists is judged where its handle resolves before anything is created.
 func (a *applier) planCreatesFor(names []string, pathOf func(string) string, unknownFix, fileCode string) error {
 	for _, role := range names {
 		p := pathOf(role)
@@ -150,9 +170,58 @@ func (a *applier) planCreatesFor(names []string, pathOf func(string) string, unk
 			levels = append([]string{cur}, levels...)
 			cur = parent
 		}
+		if !a.planned(levels[0]) { // the deepest part that exists, judged before anything is made under it
+			if err := a.existingPartRefusal(role, p, filepath.Dir(levels[0])); err != nil {
+				return err
+			}
+		}
+		levels = slices.DeleteFunc(levels, a.planned)
 		a.creates = append(a.creates, folderCreate{role: role, path: p, levels: levels})
+		a.warnCreatedPrivate(role, p)
 	}
 	return nil
+}
+
+// planned says whether an earlier folder of the run creates level.
+func (a *applier) planned(level string) bool {
+	return slices.ContainsFunc(a.createdPaths(), func(l string) bool { return folderKey(l) == folderKey(level) })
+}
+
+// existingPartRefusal judges the deepest existing folder above a folder ensureFolders creates by the path its handle
+// resolves to, before anything is created under it (review of #44: WinRM mode judged only after creating): it must be
+// the path itself — no SUBST or mapped drive, 8.3 name or link on the way. The document folder rules are the created
+// folder's own (lockdownPathRefusal): the folder above may be a drive's root.
+func (a *applier) existingPartRefusal(role, p, existing string) error {
+	final, err := a.env.Sys.FinalPath(existing)
+	if err != nil {
+		return refuse(CodeFolderReparse, "run it elevated (as an administrator)", "read where %s, above %s %s, resolves: %v", existing, role, p, err)
+	}
+	fp, ok := finalDrivePath(final)
+	if !ok || !strings.EqualFold(filepath.Clean(fp), filepath.Clean(existing)) {
+		return refuse(CodeFolderReparse, "name the folder by its real path (its long name, no SUBST or mapped drive, junction, link or mount point on the way)",
+			"%s %s: %s, the part of it that exists, resolves to %s — nothing was created", role, p, existing, final)
+	}
+	return nil
+}
+
+// warnCreatedPrivate says that folder role at p is created private (review of #44): a lock-down never grants and a
+// created folder carries SYSTEM and the administrators alone, so an importer or scheduler running as another account
+// — a trusted writer too — cannot pick files up there until a person gives that account its own entry. Not for a
+// folder the connector runs the importer in itself (its own service reads it).
+func (a *applier) warnCreatedPrivate(role, p string) {
+	if a.tgt.ExecutesIn(p) {
+		return
+	}
+	who := "no trusted writers are set (documents.trustedWriters)"
+	if ws := a.tgt.Documents.TrustedWriters; len(ws) > 0 {
+		names := make([]string, len(ws))
+		for i, w := range ws {
+			names[i] = w.Name
+		}
+		who = "the trusted writers (documents.trustedWriters: " + strings.Join(names, ", ") + ") get no entry on it either"
+	}
+	a.warn("folder_created_private: %s (%s) is created private — only SYSTEM and the administrators can read or write it, and nothing is granted to anyone; %s: "+
+		"an importer or scheduler running as another account cannot pick files up there until a person on the server gives that account its own entry", role, p, who)
 }
 
 // willCreate says whether this run creates folder p (ensureFolders).
@@ -235,6 +304,9 @@ func (a *applier) recordFolders() ([]preFolder, error) {
 // writeFolders creates the folders (each level private, judged where it resolves) and writes the lock-downs.
 func (a *applier) writeFolders() error {
 	for _, c := range a.creates {
+		if len(c.levels) == 0 { // an earlier folder of the run made it
+			continue
+		}
 		for _, lvl := range c.levels {
 			if err := a.env.Sys.CreatePrivateFolder(lvl); err != nil {
 				if errors.Is(err, os.ErrExist) {
@@ -244,6 +316,9 @@ func (a *applier) writeFolders() error {
 				return refuse(CodeWriteFailed, "run it elevated (as an administrator)", "create %s: %v", lvl, err)
 			}
 			a.res.Created = append(a.res.Created, lvl)
+			if err := a.recordCreatedID(lvl); err != nil {
+				return err
+			}
 			final, err := a.env.Sys.FinalPath(lvl)
 			if err != nil {
 				return refuse(CodeFolderReparse, "run it elevated (as an administrator)", "read where %s resolves: %v", lvl, err)
@@ -285,48 +360,114 @@ func readFolderPreimage(dataDir, sha string) (folderACLPreimage, *Refusal) {
 	return pre, nil
 }
 
+// createdIDsFile, in a change set's pre-image and its run's, maps each folder the run created to its file ID
+// (dataacl.FileID), written the moment the folder exists: a rollback or restore removes a folder only while it is that
+// same object (review of #44: never by its path alone).
+const createdIDsFile = "created-folders.json"
+
+// folderID is dataacl.FileID; a test swaps it.
+var folderID = dataacl.FileID
+
+// recordCreatedID records folder lvl, which this run just created, by its file ID in the change set's and the run's
+// pre-images.
+func (a *applier) recordCreatedID(lvl string) error {
+	id, err := folderID(lvl)
+	if err != nil {
+		return refuse(CodeWriteFailed, "run it elevated (as an administrator)", "read the identity of %s, just created: %v", lvl, err)
+	}
+	for _, dir := range []string{preimageDir(a.dir, a.s.ChangeSet), runDir(a.dir, a.s.ChangeSet)} {
+		ids := readCreatedIDs(dir)
+		ids[folderKey(lvl)] = id
+		b, err := json.MarshalIndent(ids, "", "  ")
+		if err == nil {
+			err = atomicfile.Write(filepath.Join(dir, createdIDsFile), b, 0o600)
+		}
+		if err != nil {
+			return refuse(CodeWriteFailed, "run it elevated (as an administrator)", "record %s in the pre-image: %v", lvl, err)
+		}
+	}
+	return nil
+}
+
+// readCreatedIDs is a pre-image's createdIDsFile, by folderKey (empty when there is none: a box before it, or no
+// folder created).
+func readCreatedIDs(dir string) map[string]string {
+	ids := map[string]string{}
+	if b, err := os.ReadFile(filepath.Join(dir, createdIDsFile)); err == nil {
+		_ = json.Unmarshal(b, &ids)
+	}
+	return ids
+}
+
+// folderRestore is what putBackFolders did and left.
+type folderRestore struct {
+	changed bool
+	// left: the created folders kept, with why; skipped: the lock-downs whose entries were gone or replaced since,
+	// left as they are; failed: the lock-downs whose ACLs were not put back, with why.
+	left, skipped, failed []string
+}
+
 // putBackFolders undoes a pre-image's folders in the reverse of the run: each lock-down's ACL put back from its
-// pre-image (only on the objects recorded), then each folder created removed while it is a plain, empty folder. left
-// names the created folders kept, with why.
-func putBackFolders(env Env, folders []preFolder) (changed bool, left []string, err error) {
+// pre-image (only on the objects recorded), then each folder created removed while it is the same, plain, empty
+// folder — ids are createdIDsFile's; strict (manifest CreatedIDs) keeps a folder with no ID recorded, which the run
+// never made; an older pre-image's folders are judged by their path, as before. It carries on past a folder it cannot
+// put back (review of #44: config.yaml is back already) and names each one in failed.
+func putBackFolders(env Env, folders []preFolder, ids map[string]string, strict bool) folderRestore {
+	var out folderRestore
 	for i := len(folders) - 1; i >= 0; i-- {
 		f := folders[i]
 		switch {
 		case f.ACLPreimage != "":
 			pre, r := readFolderPreimage(env.Sys.DataDir(), f.ACLPreimage)
 			if r != nil {
-				return changed, left, fmt.Errorf("folder %s: %s", f.Name, r.Message)
+				out.failed = append(out.failed, fmt.Sprintf("folder %s (%s): %s", f.Name, f.Path, r.Message))
+				continue
 			}
 			if pre.Folder != f.Name || !sameFolder(pre.Path, f.Path) {
-				return changed, left, fmt.Errorf("folder pre-image %s was recorded for %s at %s, not %s at %s", f.ACLPreimage, pre.Folder, pre.Path, f.Name, f.Path)
+				out.failed = append(out.failed, fmt.Sprintf("folder %s (%s): its pre-image %s was recorded for %s at %s", f.Name, f.Path, f.ACLPreimage, pre.Folder, pre.Path))
+				continue
 			}
-			restored, _, err := env.Sys.RestoreFolderACL(f.Path, pre.Entries)
+			restored, skipped, err := env.Sys.RestoreFolderACL(f.Path, pre.Entries)
+			out.changed = out.changed || restored > 0
 			if err != nil {
-				return changed, left, fmt.Errorf("restore folder %s (%s) from pre-image %s: %w", f.Name, f.Path, f.ACLPreimage, err)
+				out.failed = append(out.failed, fmt.Sprintf("folder %s (%s) from pre-image %s (%d entries put back before it stopped): %v", f.Name, f.Path, f.ACLPreimage, restored, err))
+				continue
 			}
-			changed = changed || restored > 0
+			if skipped > 0 {
+				out.skipped = append(out.skipped, fmt.Sprintf("folder %s (%s): %d of its %d entries were gone or replaced since the lock-down and were left as they are (pre-image %s)",
+					f.Name, f.Path, skipped, len(pre.Entries), f.ACLPreimage))
+			}
 		case f.Created:
 			info, err := os.Lstat(f.Path)
 			switch {
 			case errors.Is(err, os.ErrNotExist):
 				continue
 			case err != nil:
-				left = append(left, fmt.Sprintf("%s (%v)", f.Path, err))
+				out.left = append(out.left, fmt.Sprintf("%s (%v)", f.Path, err))
 				continue
 			case !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0:
-				left = append(left, f.Path+" (no longer a plain folder)")
+				out.left = append(out.left, f.Path+" (no longer a plain folder)")
+				continue
+			}
+			if want, ok := ids[folderKey(f.Path)]; ok {
+				if got, err := folderID(f.Path); err != nil || got != want {
+					out.left = append(out.left, f.Path+" (not the folder the change set created: another folder has its path now)")
+					continue
+				}
+			} else if strict {
+				out.left = append(out.left, f.Path+" (the change set never recorded creating it: someone else made it)")
 				continue
 			}
 			if entries, err := os.ReadDir(f.Path); err != nil || len(entries) > 0 {
-				left = append(left, f.Path+" (not empty)")
+				out.left = append(out.left, f.Path+" (not empty)")
 				continue
 			}
 			if err := os.Remove(f.Path); err != nil {
-				left = append(left, fmt.Sprintf("%s (%v)", f.Path, err))
+				out.left = append(out.left, fmt.Sprintf("%s (%v)", f.Path, err))
 				continue
 			}
-			changed = true
+			out.changed = true
 		}
 	}
-	return changed, left, nil
+	return out
 }

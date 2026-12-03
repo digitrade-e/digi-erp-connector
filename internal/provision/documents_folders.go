@@ -80,12 +80,18 @@ func validDocumentFolders(field string, names []string) *Refusal {
 		if !config.ValidDocumentKey(n) || slices.Contains(names[:i], n) {
 			return refuse(CodeSpecInvalid, "name typed folder keys, each once — never a path", "%s names %q: not a folder key, or twice", field, n)
 		}
-		if n == FolderRolePickup {
-			return refuse(CodeSpecInvalid, "give the typed folder another key: folder-acl reads pickup as the orders' pickup folder",
+		if folderRoleName(n) {
+			return refuse(CodeSpecInvalid, "give the typed folder another key: folder-acl reads "+n+" as a role, not a typed folder",
 				"%s names %q, the name of a folder-acl role", field, n)
 		}
 	}
 	return nil
+}
+
+// folderRoleName says whether n is a folder-acl role (sendOrderDir, pickup, sendReceiptDir): folder-acl resolves those
+// before the typed folders, so a typed folder by that key could be neither locked down nor restored by its name.
+func folderRoleName(n string) bool {
+	return n == FolderRoleSendOrderDir || n == FolderRolePickup || n == FolderRoleSendReceiptDir
 }
 
 // documentFolderPath is typed folder key's path in cfg ("" when cfg has no such folder).

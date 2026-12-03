@@ -45,6 +45,10 @@ type manifest struct {
 	// (digi-mcp G-160): a restore removes the created ones still empty and puts
 	// the lock-downs' ACLs back from folder-acl's pre-images.
 	Folders []preFolder `json:"folders,omitempty"`
+	// CreatedIDs (review of digi-erp-connector #44): each folder this change set created is recorded by its file ID
+	// in createdIDsFile the moment it exists, so a created folder with no ID recorded was not made by it (someone made
+	// it first) and is never removed. A pre-image without it (an older build's) is judged by the path alone.
+	CreatedIDs bool `json:"createdIds,omitempty"`
 }
 
 // preState is what a pre-image holds besides files.
@@ -89,7 +93,8 @@ func runDir(dataDir, changeSet string) string {
 // capture writes a pre-image into dir.
 func capture(dataDir, dir, changeSet string, files []string, st preState, now time.Time) error {
 	m := manifest{ChangeSet: changeSet, Created: now.UTC(), Tool: buildinfo.Version, Service: st.Service,
-		Firewall: st.Firewall, Firewalls: st.Firewalls, Folders: st.Folders}
+		Firewall: st.Firewall, Firewalls: st.Firewalls, Folders: st.Folders,
+		CreatedIDs: slices.ContainsFunc(st.Folders, func(f preFolder) bool { return f.Created })}
 	m.Files = []preFile{}
 	for _, rel := range dedupe(files) {
 		b, err := os.ReadFile(filepath.Join(dataDir, rel))

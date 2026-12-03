@@ -375,3 +375,138 @@ func TestOrders_LockdownAlone(t *testing.T) {
 		t.Error("config.yaml changed")
 	}
 }
+
+// Review of #44 (GROOPY's C:\digitrade): two folders under one new parent. The parent is listed and created once, so
+// --check and the write agree (each folder planned on its own made apply fail folder_reparse on the second mkdir of
+// the parent, and roll back); each created folder is said to be private; restore removes all three.
+func TestOrders_EnsureFolders_SharedParent(t *testing.T) {
+	sys, fdb, _ := handInstallBox(t)
+	linkBox(t, sys)
+	env := testEnv(sys, fdb)
+	root := mkdir(t, "C")
+	top := filepath.Join(root, "digitrade")
+	orders, pickup := filepath.Join(top, "orders"), filepath.Join(top, "pickup")
+	in := ordersInput(func(in *OrdersInput) {
+		in.SendOrderDir, in.SendOrderPickupDir, in.SendOrderFormat, in.Importer = &orders, &pickup, ptr(config.OrderFormatLegacy), &ImporterSpec{Mode: "none"}
+		in.EnsureFolders = []string{FolderRoleSendOrderDir, FolderRolePickup}
+	})
+	want := []string{top, orders, pickup}
+
+	chk, err := ApplyOrders(context.Background(), env, in, true)
+	if err != nil || chk.Check == nil || !slices.Equal(chk.Check.Create, want) {
+		t.Fatalf("--check: %+v %v", chk.Check, err)
+	}
+	for _, p := range []string{orders, pickup} {
+		if !slices.ContainsFunc(chk.Warnings, func(w string) bool {
+			return strings.HasPrefix(w, "folder_created_private: ") && strings.Contains(w, "("+p+")") && strings.Contains(w, "no trusted writers are set")
+		}) {
+			t.Errorf("--check does not say %s is created private: %v", p, chk.Warnings)
+		}
+	}
+	if slices.ContainsFunc(chk.Warnings, func(w string) bool { return strings.Contains(w, "could not be read") }) {
+		t.Errorf("--check reads the writers of a folder it would create: %v", chk.Warnings)
+	}
+
+	sys.calls = nil
+	res, err := ApplyOrders(context.Background(), env, in, false)
+	if err != nil || !res.Restarted || !slices.Equal(res.Created, want) {
+		t.Fatalf("apply: %+v %v", res, err)
+	}
+	n := 0
+	for _, c := range sys.calls {
+		if c == "mkdir-private:digitrade" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the shared parent was created %d times: %v", n, sys.calls)
+	}
+	pre, err := loadPreimage(preimageDir(sys.dir, in.ChangeSet))
+	if err != nil || len(pre.m.Folders) != 3 || !pre.m.CreatedIDs || len(readCreatedIDs(pre.dir)) != 3 {
+		t.Fatalf("the pre-image: %+v %v (ids %v)", pre.m, err, readCreatedIDs(pre.dir))
+	}
+	if _, err := Restore(context.Background(), env, RestoreInput{ChangeSet: in.ChangeSet}); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if _, err := os.Stat(top); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the created %s is still there: %v", top, err)
+	}
+}
+
+// Review of #44: the part of the path that exists is judged where its handle resolves BEFORE anything is created —
+// over WinRM too, where only the created levels were judged, after they were made.
+func TestOrders_EnsureFolders_JudgedBeforeCreating(t *testing.T) {
+	for _, link := range []bool{false, true} {
+		sys, fdb, _ := handInstallBox(t)
+		if link {
+			linkBox(t, sys)
+		}
+		root := mkdir(t, "S")
+		sys.finalPath = map[string]string{root: `\\?\C:\Users\someone\S`} // a SUBST drive
+		orders := filepath.Join(root, "digitrade", "orders")
+		in := ordersInput(func(in *OrdersInput) {
+			in.SendOrderDir, in.SendOrderFormat, in.Importer = &orders, ptr(config.OrderFormatLegacy), &ImporterSpec{Mode: "none"}
+			in.EnsureFolders = []string{FolderRoleSendOrderDir}
+		})
+		for _, check := range []bool{true, false} {
+			_, err := ApplyOrders(context.Background(), testEnv(sys, fdb), in, check)
+			wantRefusal(t, err, CodeFolderReparse)
+		}
+		if slices.ContainsFunc(sys.calls, func(c string) bool { return strings.HasPrefix(c, "mkdir-private:") }) {
+			t.Errorf("link %v: created before judging: %v", link, sys.calls)
+		}
+	}
+}
+
+// Review of #44: a created folder is removed only while it is the folder the change set created — by the file ID
+// recorded the moment it was made, never by its path alone; state's createdFolders reads each one again (there, the
+// same, who can write to it).
+func TestEnsureFolders_RemovesOnlyTheFolderItCreated(t *testing.T) {
+	ids := map[string]string{}
+	old := folderID
+	folderID = func(p string) (string, error) {
+		if _, ok := ids[p]; !ok {
+			ids[p] = "id-1-" + filepath.Base(p)
+		}
+		return ids[p], nil
+	}
+	t.Cleanup(func() { folderID = old })
+	sys, fdb, _ := handInstallBox(t)
+	linkBox(t, sys)
+	env := testEnv(sys, fdb)
+	root := mkdir(t, "C")
+	top := filepath.Join(root, "digitrade")
+	orders := filepath.Join(top, "orders")
+	in := ordersInput(func(in *OrdersInput) {
+		in.SendOrderDir, in.SendOrderFormat, in.Importer = &orders, ptr(config.OrderFormatLegacy), &ImporterSpec{Mode: "none"}
+		in.EnsureFolders = []string{FolderRoleSendOrderDir}
+	})
+	if _, err := ApplyOrders(context.Background(), env, in, false); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	st, err := State(context.Background(), env, StateInput{})
+	if err != nil || len(st.CreatedFolders) != 2 {
+		t.Fatalf("state's createdFolders: %+v %v", st.CreatedFolders, err)
+	}
+	for _, c := range st.CreatedFolders {
+		if c.ChangeSet != in.ChangeSet || !c.Present || c.Same == nil || !*c.Same || len(c.Writers) != 0 || c.Error != "" {
+			t.Errorf("created folder %+v: want there, the same, private", c)
+		}
+	}
+
+	// Someone removes the order folder and makes another at its path, which others can write to.
+	ids[orders] = "id-2-orders"
+	sys.writers = map[string][]string{orders: {usersWrite}}
+	st, _ = State(context.Background(), env, StateInput{})
+	i := slices.IndexFunc(st.CreatedFolders, func(c StateCreatedFolder) bool { return c.Path == orders })
+	if i < 0 || st.CreatedFolders[i].Same == nil || *st.CreatedFolders[i].Same || !slices.Equal(st.CreatedFolders[i].Writers, []string{usersWrite}) {
+		t.Errorf("state after the swap: %+v", st.CreatedFolders)
+	}
+	res, err := Restore(context.Background(), env, RestoreInput{ChangeSet: in.ChangeSet})
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if _, err := os.Stat(orders); err != nil || !warned(res, "folder_kept: the restore left "+orders+" (not the folder the change set created") {
+		t.Errorf("another folder at the path: %v, warnings %v", err, res.Warnings)
+	}
+}
