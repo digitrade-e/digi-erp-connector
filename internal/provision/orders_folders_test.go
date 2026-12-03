@@ -3,6 +3,7 @@ package provision
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -502,11 +503,118 @@ func TestEnsureFolders_RemovesOnlyTheFolderItCreated(t *testing.T) {
 	if i < 0 || st.CreatedFolders[i].Same == nil || *st.CreatedFolders[i].Same || !slices.Equal(st.CreatedFolders[i].Writers, []string{usersWrite}) {
 		t.Errorf("state after the swap: %+v", st.CreatedFolders)
 	}
+	// Second review of #44: another folder at a created folder's path is a swap's sign — kept, named, and the restore
+	// refuses at its end, as for an ACL not put back.
 	res, err := Restore(context.Background(), env, RestoreInput{ChangeSet: in.ChangeSet})
-	if err != nil {
-		t.Fatalf("restore: %v", err)
+	if r := wantRefusal(t, err, CodeWriteFailed); !strings.Contains(r.Message, orders+" (not the folder the change set created") {
+		t.Errorf("the refusal: %v", r)
 	}
-	if _, err := os.Stat(orders); err != nil || !warned(res, "folder_kept: the restore left "+orders+" (not the folder the change set created") {
+	if _, err := os.Stat(orders); err != nil || !warned(res, "folder_swapped: the restore left "+orders+" (not the folder the change set created") {
 		t.Errorf("another folder at the path: %v, warnings %v", err, res.Warnings)
+	}
+}
+
+// Second review of #44: a created folder that is no longer a plain folder (a link put at its path) is a swap's sign
+// too: kept, named folder_swapped, and the restore refuses at its end.
+func TestEnsureFolders_ALinkAtACreatedFolderIsASwap(t *testing.T) {
+	sys, fdb, _ := handInstallBox(t)
+	linkBox(t, sys)
+	env := testEnv(sys, fdb)
+	root := mkdir(t, "C")
+	orders := filepath.Join(root, "orders")
+	in := ordersInput(func(in *OrdersInput) {
+		in.SendOrderDir, in.SendOrderFormat, in.Importer = &orders, ptr(config.OrderFormatLegacy), &ImporterSpec{Mode: "none"}
+		in.EnsureFolders = []string{FolderRoleSendOrderDir}
+	})
+	if _, err := ApplyOrders(context.Background(), env, in, false); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if err := os.Remove(orders); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mkdir(t, "elsewhere"), orders); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	res, err := Restore(context.Background(), env, RestoreInput{ChangeSet: in.ChangeSet})
+	if r := wantRefusal(t, err, CodeWriteFailed); !strings.Contains(r.Message, orders+" (no longer a plain folder)") {
+		t.Errorf("the refusal: %v", r)
+	}
+	if _, err := os.Lstat(orders); err != nil || !warned(res, "folder_swapped: the restore left "+orders+" (no longer a plain folder)") {
+		t.Errorf("the link: %v, warnings %v", err, res.Warnings)
+	}
+}
+
+// Second review of #44: a folder the run created whose file ID could not be read is recorded as being created before
+// it is made, so the rollback keeps it as created by this run, its ID unknown — never "someone else made it", never
+// removed.
+func TestEnsureFolders_AFolderCreatedWithNoIDIsTheRunsAndKept(t *testing.T) {
+	old := folderID
+	folderID = func(string) (string, error) { return "", errors.New("no identity") }
+	t.Cleanup(func() { folderID = old })
+	sys, fdb, _ := handInstallBox(t)
+	linkBox(t, sys)
+	root := mkdir(t, "C")
+	orders := filepath.Join(root, "orders")
+	in := ordersInput(func(in *OrdersInput) {
+		in.SendOrderDir, in.SendOrderFormat, in.Importer = &orders, ptr(config.OrderFormatLegacy), &ImporterSpec{Mode: "none"}
+		in.EnsureFolders = []string{FolderRoleSendOrderDir}
+	})
+	res, err := ApplyOrders(context.Background(), testEnv(sys, fdb), in, false)
+	wantRefusal(t, err, CodeWriteFailed)
+	if _, err := os.Stat(orders); err != nil || !warned(res, "folder_kept: the rollback left "+orders+" (created by this run, its file ID unknown: kept)") {
+		t.Errorf("the run's folder: %v, warnings %v", err, res.Warnings)
+	}
+	if warned(res, "folder_swapped:") {
+		t.Errorf("an unknown ID read as a swap: %v", res.Warnings)
+	}
+
+	// A kept change set whose pre-image still says a folder was being created (a run stopped between the two writes):
+	// state's createdFolders says neither the same nor another folder.
+	sys2, fdb2, _ := handInstallBox(t)
+	linkBox(t, sys2)
+	folderID = func(string) (string, error) { return "id-1", nil }
+	env2 := testEnv(sys2, fdb2)
+	orders2 := filepath.Join(mkdir(t, "C2"), "orders")
+	in2 := ordersInput(func(in *OrdersInput) {
+		in.SendOrderDir, in.SendOrderFormat, in.Importer = &orders2, ptr(config.OrderFormatLegacy), &ImporterSpec{Mode: "none"}
+		in.EnsureFolders = []string{FolderRoleSendOrderDir}
+	})
+	if _, err := ApplyOrders(context.Background(), env2, in2, false); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	b, _ := json.Marshal(map[string]string{folderKey(orders2): creatingID})
+	if err := os.WriteFile(filepath.Join(preimageDir(sys2.dir, in2.ChangeSet), createdIDsFile), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := State(context.Background(), env2, StateInput{})
+	if i := slices.IndexFunc(st.CreatedFolders, func(c StateCreatedFolder) bool { return c.Path == orders2 }); err != nil || i < 0 || st.CreatedFolders[i].Same != nil || !st.CreatedFolders[i].Present {
+		t.Errorf("state's createdFolders: an unknown ID is neither the same nor another folder: %+v %v", st.CreatedFolders, err)
+	}
+}
+
+// Second review of #44: a folder that is not there for planCreatesFor's Stat but is for its Lstat (someone made it in
+// between) is refused, never a panic on an empty walk.
+func TestEnsureFolders_AFolderMadeBetweenTheReadsIsRefused(t *testing.T) {
+	sys, fdb, _ := handInstallBox(t)
+	linkBox(t, sys)
+	root := mkdir(t, "C")
+	orders := filepath.Join(root, "orders")
+	old := lstatLevel
+	lstatLevel = func(p string) (os.FileInfo, error) {
+		if p == orders {
+			if err := os.Mkdir(orders, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+				t.Fatal(err)
+			}
+		}
+		return os.Lstat(p)
+	}
+	t.Cleanup(func() { lstatLevel = old })
+	in := ordersInput(func(in *OrdersInput) {
+		in.SendOrderDir, in.SendOrderFormat, in.Importer = &orders, ptr(config.OrderFormatLegacy), &ImporterSpec{Mode: "none"}
+		in.EnsureFolders = []string{FolderRoleSendOrderDir}
+	})
+	_, err := ApplyOrders(context.Background(), testEnv(sys, fdb), in, false)
+	if r := wantRefusal(t, err, CodeFolderReparse); !strings.Contains(r.Message, "appeared while the run read it") {
+		t.Errorf("the refusal: %v", r)
 	}
 }

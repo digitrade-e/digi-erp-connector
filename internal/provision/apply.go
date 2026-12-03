@@ -1306,6 +1306,9 @@ func warnFolderRestore(a *applier, back restored, what, whose string) {
 	for _, l := range back.left {
 		a.warn("folder_kept: %s left %s, which %s created", what, l, whose)
 	}
+	for _, l := range back.swapped {
+		a.warn("folder_swapped: %s left %s, which %s created, and something else is at its path now — look at what it is before anything is written there", what, l, whose)
+	}
 	for _, l := range back.skipped {
 		a.warn("folder_acl_skipped: %s put back the ACLs %s's lock-down found, but not all: %s", what, whose, l)
 	}
@@ -1314,22 +1317,32 @@ func warnFolderRestore(a *applier, back restored, what, whose string) {
 	}
 }
 
-// foldersNotRestored is an error naming the lock-downs whose ACLs putBack could not put back, nil when there are none.
+// foldersNotRestored is an error naming the lock-downs whose ACLs putBack could not put back and the created folders
+// something else is at the path of now (second review of #44: a swap is refused like an ACL not put back), nil when
+// there are none.
 func foldersNotRestored(back restored) error {
-	if len(back.failed) == 0 {
+	var parts []string
+	if len(back.failed) > 0 {
+		parts = append(parts, fmt.Sprintf("%d folder ACL(s) were not put back: %s", len(back.failed), strings.Join(back.failed, "; ")))
+	}
+	if len(back.swapped) > 0 {
+		parts = append(parts, fmt.Sprintf("%d folder(s) the change set created have something else at their path now: %s", len(back.swapped), strings.Join(back.swapped, "; ")))
+	}
+	if len(parts) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%d folder ACL(s) were not put back, everything else was: %s", len(back.failed), strings.Join(back.failed, "; "))
+	return fmt.Errorf("%s; everything else was put back", strings.Join(parts, "; "))
 }
 
 // restored is what putBack changed. Only files are read by the service, so
 // only they call for a restart.
 type restored struct {
 	files, firewall, service, folders bool
-	// left are the folders a run created that the restore kept (not empty, no longer a plain folder, or another
-	// folder at its path), with why; skipped the lock-downs whose entries were gone or replaced since; failed the
-	// lock-downs whose ACLs were not put back (review of #44: each named, the rest put back all the same).
-	left, skipped, failed []string
+	// left are the folders a run created that the restore kept (not empty, never recorded, its ID unknown), with why;
+	// swapped those kept because something else is at their path now (no longer a plain folder, or another folder);
+	// skipped the lock-downs whose entries were gone or replaced since; failed the lock-downs whose ACLs were not put
+	// back (review of #44: each named, the rest put back all the same; a swap is refused like those).
+	left, swapped, skipped, failed []string
 }
 
 func (r restored) any() bool { return r.files || r.firewall || r.service || r.folders }
@@ -1347,7 +1360,7 @@ func putBack(env Env, p preimage) (restored, error) {
 	}
 	if len(p.m.Folders) > 0 {
 		fr := putBackFolders(env, p.m.Folders, readCreatedIDs(p.dir), p.m.CreatedIDs)
-		out.folders, out.left, out.skipped, out.failed = fr.changed, fr.left, fr.skipped, fr.failed
+		out.folders, out.left, out.swapped, out.skipped, out.failed = fr.changed, fr.left, fr.swapped, fr.skipped, fr.failed
 	}
 	var rules []preFirewall
 	if p.m.Firewall != nil {

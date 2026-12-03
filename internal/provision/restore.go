@@ -147,7 +147,7 @@ func Restore(ctx context.Context, env Env, in RestoreInput) (_ *ApplyResult, err
 	warnFolderRestore(a, changed, "the restore", "the change set")
 	defer func() { // review of #44: said once the rest is back and the service runs on it
 		if ferr := foldersNotRestored(changed); ferr != nil && err == nil {
-			err = refuse(CodeWriteFailed, "put each folder's ACL back by hand from its folder-acl pre-image (folder-acl restore, by its sha256)", "%v", ferr)
+			err = refuse(CodeWriteFailed, "put each folder's ACL back by hand from its folder-acl pre-image (folder-acl restore, by its sha256); look at what is at each created folder's path before anything is written there", "%v", ferr)
 		}
 	}()
 	a.step("restore", changed.any(), "pre-image of "+p.m.Created.Format("2006-01-02 15:04:05Z"))

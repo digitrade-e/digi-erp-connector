@@ -153,7 +153,7 @@ func (a *applier) planCreatesFor(names []string, pathOf func(string) string, unk
 		}
 		var levels []string
 		for cur := filepath.Clean(p); ; {
-			info, err := os.Lstat(cur)
+			info, err := lstatLevel(cur)
 			if err == nil {
 				if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 					return refuse(CodeFolderReparse, "name a folder whose existing part is a plain folder", "%s %s: %s is not a plain folder", role, p, cur)
@@ -169,6 +169,10 @@ func (a *applier) planCreatesFor(names []string, pathOf func(string) string, unk
 			}
 			levels = append([]string{cur}, levels...)
 			cur = parent
+		}
+		if len(levels) == 0 { // review of #44: it was not there for the Stat above and is for the Lstat — someone made it now
+			return refuse(CodeFolderReparse, "look at who made it, then run it again: a folder someone else made is never adopted",
+				"%s %s appeared while the run read it", role, p)
 		}
 		if !a.planned(levels[0]) { // the deepest part that exists, judged before anything is made under it
 			if err := a.existingPartRefusal(role, p, filepath.Dir(levels[0])); err != nil {
@@ -308,7 +312,11 @@ func (a *applier) writeFolders() error {
 			continue
 		}
 		for _, lvl := range c.levels {
+			if err := a.writeCreatedID(lvl, creatingID); err != nil {
+				return err
+			}
 			if err := a.env.Sys.CreatePrivateFolder(lvl); err != nil {
+				a.forgetCreatedID(lvl) // not made by this run: a restore says someone else made it
 				if errors.Is(err, os.ErrExist) {
 					return refuse(CodeFolderReparse, "look at who made it, then run it again: a folder someone else made is never adopted",
 						"%s appeared while the run created %s %s", lvl, c.role, c.path)
@@ -365,8 +373,17 @@ func readFolderPreimage(dataDir, sha string) (folderACLPreimage, *Refusal) {
 // same object (review of #44: never by its path alone).
 const createdIDsFile = "created-folders.json"
 
+// creatingID is a folder's entry in createdIDsFile from just before the run creates it until its file ID replaces it
+// (second review of #44): a folder the run created whose ID could not be read or recorded is told apart from one
+// someone else made — kept as created by this run, its ID unknown, never removed. A creation that fails takes the
+// entry out again. No file ID reads so (dataacl.FileID: hex digits and a dash).
+const creatingID = "creating"
+
 // folderID is dataacl.FileID; a test swaps it.
 var folderID = dataacl.FileID
+
+// lstatLevel is os.Lstat, for planCreatesFor's walk up a folder's path; a test swaps it.
+var lstatLevel = os.Lstat
 
 // recordCreatedID records folder lvl, which this run just created, by its file ID in the change set's and the run's
 // pre-images.
@@ -375,9 +392,25 @@ func (a *applier) recordCreatedID(lvl string) error {
 	if err != nil {
 		return refuse(CodeWriteFailed, "run it elevated (as an administrator)", "read the identity of %s, just created: %v", lvl, err)
 	}
+	return a.writeCreatedID(lvl, id)
+}
+
+// writeCreatedID sets lvl's entry in createdIDsFile, in the change set's and the run's pre-images: its file ID, or
+// creatingID just before the run creates it.
+func (a *applier) writeCreatedID(lvl, id string) error {
+	return a.editCreatedIDs(lvl, func(ids map[string]string) { ids[folderKey(lvl)] = id })
+}
+
+// forgetCreatedID takes lvl's creatingID entry out again after its creation failed. Best effort: an entry left says
+// "created by this run, its ID unknown", and that folder is kept all the same.
+func (a *applier) forgetCreatedID(lvl string) {
+	_ = a.editCreatedIDs(lvl, func(ids map[string]string) { delete(ids, folderKey(lvl)) })
+}
+
+func (a *applier) editCreatedIDs(lvl string, edit func(map[string]string)) error {
 	for _, dir := range []string{preimageDir(a.dir, a.s.ChangeSet), runDir(a.dir, a.s.ChangeSet)} {
 		ids := readCreatedIDs(dir)
-		ids[folderKey(lvl)] = id
+		edit(ids)
 		b, err := json.MarshalIndent(ids, "", "  ")
 		if err == nil {
 			err = atomicfile.Write(filepath.Join(dir, createdIDsFile), b, 0o600)
@@ -402,9 +435,11 @@ func readCreatedIDs(dir string) map[string]string {
 // folderRestore is what putBackFolders did and left.
 type folderRestore struct {
 	changed bool
-	// left: the created folders kept, with why; skipped: the lock-downs whose entries were gone or replaced since,
-	// left as they are; failed: the lock-downs whose ACLs were not put back, with why.
-	left, skipped, failed []string
+	// left: the created folders kept, with why; swapped: the created folders kept because something else is at their
+	// path now (no longer a plain folder, or another folder: second review of #44, a swap's signs); skipped: the
+	// lock-downs whose entries were gone or replaced since, left as they are; failed: the lock-downs whose ACLs were
+	// not put back, with why.
+	left, swapped, skipped, failed []string
 }
 
 // putBackFolders undoes a pre-image's folders in the reverse of the run: each lock-down's ACL put back from its
@@ -446,12 +481,15 @@ func putBackFolders(env Env, folders []preFolder, ids map[string]string, strict 
 				out.left = append(out.left, fmt.Sprintf("%s (%v)", f.Path, err))
 				continue
 			case !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0:
-				out.left = append(out.left, f.Path+" (no longer a plain folder)")
+				out.swapped = append(out.swapped, f.Path+" (no longer a plain folder)")
 				continue
 			}
-			if want, ok := ids[folderKey(f.Path)]; ok {
+			if want, ok := ids[folderKey(f.Path)]; ok && want == creatingID {
+				out.left = append(out.left, f.Path+" (created by this run, its file ID unknown: kept)")
+				continue
+			} else if ok {
 				if got, err := folderID(f.Path); err != nil || got != want {
-					out.left = append(out.left, f.Path+" (not the folder the change set created: another folder has its path now)")
+					out.swapped = append(out.swapped, f.Path+" (not the folder the change set created: another folder has its path now)")
 					continue
 				}
 			} else if strict {

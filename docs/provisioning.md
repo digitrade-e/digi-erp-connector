@@ -420,12 +420,16 @@ restart only on change, the proof with the box's own credential, the rollback). 
   - **`write_lost_untrusted:`** — a lock-down that takes write from anyone while no trusted writer is set says so,
     before anything is written (digi-mcp asks the person to acknowledge it, `acknowledge: "write_lost"`). Not where
     the connector runs the importer itself (review T1).
-  - **Removed only while it is the same folder.** Each level the run creates is recorded by its file ID the moment it
-    exists (`created-folders.json` in the change set's pre-image and its run's; `manifest.json` `createdIds: true`). A
-    rollback or `restore` removes one only while its ID matches and it is plain and empty; one with no ID recorded was
-    made by someone else mid-run and is kept. A pre-image from an older build is judged by its path, as before. Each
-    folder kept is named (`folder_kept: … (not empty)`, `(not the folder the change set created …)`, `(the change set
-    never recorded creating it …)`).
+  - **Removed only while it is the same folder.** Each level the run creates is recorded as `creating` just before it
+    is made and by its file ID the moment it exists (`created-folders.json` in the change set's pre-image and its
+    run's; `manifest.json` `createdIds: true`); a creation that fails takes its entry out again. A rollback or
+    `restore` removes one only while its ID matches and it is plain and empty; one with no entry was made by someone
+    else mid-run and is kept; one still `creating` was made by the run, its ID never read, and is kept. A pre-image from
+    an older build is judged by its path, as before. Each folder kept is named (`folder_kept: … (not empty)`, `(the
+    change set never recorded creating it …)`, `(created by this run, its file ID unknown: kept)`).
+  - **A swap is refused.** A created folder that is no longer a plain folder (a link or a file at its path), or another
+    folder at its path (another file ID), is kept and named (`folder_swapped: …`), and the restore or rollback goes on,
+    then refuses `write_failed` at its end, as for an ACL not put back. digi-mcp's restore verify fails on it.
   - **Restore says what it skipped and carries on.** A lock-down's entries that were gone or replaced since are named
     (`folder_acl_skipped:`); a folder whose ACL cannot be put back is named (`folder_not_restored:`) and the rest goes
     on — the other folders, the firewall rule, the dependencies, the restart — then the restore refuses `write_failed`,

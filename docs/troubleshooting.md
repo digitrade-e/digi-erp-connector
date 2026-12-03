@@ -197,6 +197,9 @@ while no trusted writer is set; if that account is the ERP's importer, its pick-
 a folder's entries changed since the lock-down and were left as they are. `folder_not_restored:` — a folder's ACL was not
 put back (the rest was); put it back with `folder-acl restore` and the sha256 the warning names.
 `folder_restore_order:` — a newer change set changed the same folder; restore it first if its change should go too.
+`folder_swapped:` — something else is at the path of a folder the change set created (a link, a file, or another
+folder); it was kept and the restore refused at its end. Look at what is there, and who put it there, before anything
+is written to it.
 
 **Lock a folder down by hand** (background, for a box without the link: a stricter, simpler recipe than the command's
 masking — it replaces the folder's DACL instead of lowering it; an elevated prompt; the path is an example):

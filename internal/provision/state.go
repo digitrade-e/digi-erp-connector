@@ -147,7 +147,9 @@ func createdFoldersState(sys System, dir string) []StateCreatedFolder {
 				c.Error = "no longer a plain folder"
 			default:
 				c.Present = true
-				if want, ok := ids[folderKey(f.Path)]; ok {
+				if want, ok := ids[folderKey(f.Path)]; ok && want == creatingID {
+					// created by a run whose file ID was never recorded (second review of #44): Same stays unknown
+				} else if ok {
 					got, err := folderID(f.Path)
 					same := err == nil && got == want
 					c.Same = &same
