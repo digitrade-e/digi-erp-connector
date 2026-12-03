@@ -1,7 +1,8 @@
 # The link — `digi-erp-connector-link`
 
 The connector's outbound link to Digitrade's relay (Digitrade plan 083). The server needs **only outbound HTTPS (443)
-to `link.digitrade-admin.org`**: no inbound port, no port forward, no WinRM, no IP allow-list at the client. The
+to `link.digitrade-admin.org`** (and, after a move, the client's relay name, `l-<label>.relay.digitrade-admin.org`):
+no inbound port, no port forward, no WinRM, no IP allow-list at the client. The
 connector's API can then listen on `127.0.0.1` only.
 
 ```
@@ -20,8 +21,10 @@ digi-erp-connector-link ── wss://link.digitrade-admin.org ──► relay �
   `link.yaml`; `HTTPS_PROXY` in the service's environment; the machine's WinHTTP proxy (`netsh winhttp show proxy`);
   WPAD; else direct. A LocalSystem service does not see a user's own Internet settings (an IE / Edge proxy, a PAC file
   by policy), so the preflight names them when they differ, with the fix (`netsh winhttp import proxy source=ie`, or
-  `link.yaml`'s proxy). Only outbound HTTPS (443) to `link.digitrade-admin.org` is needed; nothing inbound. It reconnects by itself, with a pause that grows to a minute; it moves to a fresh connection every ~20
-  hours and whenever the relay asks, opening the new one before closing the old.
+  `link.yaml`'s proxy). Only outbound HTTPS (443) to `link.digitrade-admin.org` (and, after a move, the client's relay name) is needed; nothing inbound. It reconnects by itself, with a pause that grows to a minute; it moves to a fresh connection every ~20
+  hours and whenever the relay asks, opening the new one before closing the old. From v1.0.54 Digitrade can move it to
+  the relay on the client's own VM (`l-<label>.relay.digitrade-admin.org`, the same port 443) with a signed command
+  — [§ Moving to another relay](#moving-to-another-relay-plan-103-v1054).
 - Its keys are made on this server and never leave it: an Ed25519 key that proves who the box is and signs every
   answer, and an X25519 key that opens secrets Digitrade seals to it (the SQL password, for instance). Both are in the
   data directory's `secrets\` (DPAPI, machine scope).
@@ -63,7 +66,9 @@ the sender's job — digi-mcp seals the input of every command it sends.
 Since v1.0.29 (Digitrade plan 086) the set also has, run by `provision` the same way: **`logs`** (the tail of
 `server.log`, `link.log`, `ui.log` or either service's Event Log, redacted on this server before it is sent) and
 **`state`** (read-only diagnostics). And, answered by the link itself: **`link-status`**, **`upgrade`** and
-**`upgrade-result`** (below). See [§ Plan 086 commands](#plan-086-commands-v1029).
+**`upgrade-result`** (below). See [§ Plan 086 commands](#plan-086-commands-v1029). From v1.0.54 (Digitrade plan 103)
+the link also answers **`relay-move`**: it moves this box to another of Digitrade's relays —
+[§ Moving to another relay](#moving-to-another-relay-plan-103-v1054).
 
 From v1.0.31 (Digitrade plan 088) the link also takes **upgrade policies**: not commands, but approvals signed by the
 same team key, on which the box upgrades itself in its own maintenance window and checks it is healthy afterwards —
@@ -99,6 +104,9 @@ server turns it on**, and it is built so that turning it on is the only way in:
 ## For the client's IT
 
 - **State:** `link.yaml` in `%ProgramData%\digi-erp-connector\` — the relay, this box's id once paired, the proxy.
+  From v1.0.54 a `relay-move` from Digitrade rewrites its `relay:` line (and nothing else you set; comments in the file
+  are not kept). On an older build Digitrade may ask you to add one `relay:` line instead — the box moves at its next
+  daily reconnect.
 - **Upgrades over the link** leave their trace in `upgrade\<ticket>\` (`job.json`, `runner.log`, `setup.log`) and
   `results\upgrade-<ticket>.json` in the same folder, and in the Event Log. `admin: false` refuses them like every
   other command.
@@ -426,6 +434,55 @@ one by them.
   `format-floor`, `link\autoupgrade.json` (the scheduler's memory, its tally
   and its last view), `link\session.json`, and the tickets' `upgrade\` (with `health.json` while a health check runs)
   and `results\` as above.
+
+## Moving to another relay (plan 103, v1.0.54)
+
+Every box first connects to the Hub's relay, `wss://link.digitrade-admin.org/link`. Plan 103 gives each client a relay
+on its own VM, `wss://l-<label>.relay.digitrade-admin.org/link` (its own zone, `relay.digitrade-admin.org`), and moves
+the client's boxes there. It is outbound 443 again, nothing inbound; a firewall that allows only
+`link.digitrade-admin.org` by name must also allow the client's relay name, and the preflight before the move finds out
+(a STOP leaves the box where it is). The move is the signed command **`relay-move`**,
+answered by the link itself (feature `relay_move`):
+
+| command | stdin | answer (exit 0 moved or already there, 1 not) |
+|---|---|---|
+| `relay-move` | `{"relay":"wss://<host>/link"}` | `{"moved","code"?,"from"?,"to"?,"epoch"?,"checks"?}` |
+
+**Make-before-break, with a confirmed new home.** The link dials the target while the old connection keeps serving, asks
+the new relay `live?` until it answers `current:true` (it says so once it has adopted the connection), writes the
+target to `link.yaml`, waits **3 s** more, and only then sends the old session GOAWAY. The old connection drains (up to
+12 minutes, as at every move): calls already on it finish there, and the command's own answer goes back over it. The
+3 s matter: a relay writes its Welcome before it adopts the connection, so a GOAWAY at once could reset a call the old
+relay had just forwarded (a 504). No call fails on the way. From then on every reconnect, and every restart of the
+service, goes to the new relay, because each dial reads `link.yaml` again.
+
+**What is refused, and leaves the box exactly where it was** (same connection, `link.yaml` unchanged, `link-status` and
+`link\session.json` naming the old connection):
+
+| code | why |
+|---|---|
+| `move_target_refused` | the target is not `wss://link.digitrade-admin.org/link` (the Hub) or `wss://<one label>.relay.digitrade-admin.org/link` (a client's VM relay) — wss, port 443 or none, path `/link`, no user, query or fragment; nothing is dialled or looked up |
+| `spec_invalid` | stdin is not `{"relay":"..."}` |
+| `upgrade_running` | an upgrade ticket is pending (its setup is about to stop this service) |
+| `state_unreadable` | `link.yaml` does not read, or names a key this build does not know (a rewrite would drop it) |
+| `already_there` | (exit 0) the box is connected to that relay and `link.yaml` names it; nothing is dialled (connected there but `link.yaml` names another relay: the move runs, to the same relay, and puts `link.yaml` right) |
+| `move_running` | another `relay-move` is in progress: refused at once, so the other command slot stays free (`link-status`, to watch the move with) |
+| `preflight_failed` | the preflight against the target (setup's checks without the administrator and Windows ones: proxy, DNS, the way out, HTTPS, TLS, clock, WebSocket) has a STOP; `checks` has every line with its fix |
+| `box_unknown`, `box_disabled`, `pending_confirmation`, `box_key_changed` | the new relay refused the box (import it there first); `dial_failed` for any other failed dial |
+| `not_current` | the new relay took the connection but did not say `current:true` within 10 s: the new connection is closed |
+| `state_write_failed` | `link.yaml` could not be written: the new connection is closed |
+| `move_timeout` | the move did not finish within 90 s: it is called off, and a success after that is never saved |
+| `not_connected` | the link had no connection to move from |
+
+A refused move is **never tried again on its own**: no retry, no loop against a relay that refuses the box. One runs at
+a time (a second is refused `move_running`), and it is not held back by the 30 s limit on the moves a relay asks for
+(it is signed). A `relay-move` that comes while the link is moving on its own (its daily rotation, a relay's GOAWAY)
+waits for that move and then runs from the connection the link moved to. Which
+caller URLs point where, and the order of the steps (callers first, the box second), is plan 103 §2: the box moves only
+after every caller already reaches the new relay.
+
+**A box on an older build** (before v1.0.54) has no `relay-move`. It moves the same way at its next rotation (every
+18–22 h, make-before-break) once `link.yaml` has the new `relay:` line, added at the server by the client's IT.
 
 ## Behind the link, `provision` is stricter
 
