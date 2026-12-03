@@ -75,6 +75,9 @@ const (
 	secretPolicyFloors = "link_policy_floors"
 	// secretMinShellEpoch is the shell keys' own floor (plan 094), apart from the team keys'.
 	secretMinShellEpoch = "link_min_shell_epoch"
+	// secretShellLockFloor is the highest shell-lock seq ever accepted for this box (DIG-1760), kept apart from
+	// link\shell-lock.json so that deleting the file cannot reopen a replay of an older unlock.
+	secretShellLockFloor = "link_shell_lock_floor"
 )
 
 // Store keeps the link's state under one directory.

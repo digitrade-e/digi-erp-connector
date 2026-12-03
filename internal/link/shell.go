@@ -121,17 +121,23 @@ func (s *Store) SaveShellOptIn(o ShellOptIn) error {
 // checkShell is what a shell command needs before its script is opened, in order: the client's opt-in (on a domain
 // controller, one that names it), a platform with a shell, a reply key, no upgrade pending.
 func (l *Link) checkShell(env linkproto.Envelope) string {
+	// A signed Digitrade lock (DIG-1760) keeps the shell on whatever link\shell.yaml says, even off, even on a
+	// domain controller: the lock is Digitrade's own decision, verified by the team key.
+	locked, _ := l.shellLocked()
 	o, err := l.cfg.Store.LoadShellOptIn()
 	dc := l.cfg.DomainRole >= 4 // Win32_ComputerSystem.DomainRole 4 and 5: LocalSystem here is the whole domain
 	switch {
+	case locked:
+		// a lock overrides the opt-in and the domain-controller refusal; the structural checks below still apply
 	case dc && (err != nil || !o.Enabled || !o.DomainController):
 		return CodeShellRefusedDC
-	case l.cfg.ShellExec == nil:
-		return CodeShellNotSupported
 	case err != nil:
 		return CodeShellStateUnreadable
 	case !o.Enabled:
 		return CodeShellOff
+	}
+	if l.cfg.ShellExec == nil {
+		return CodeShellNotSupported
 	}
 	if env.ReplyKey == "" {
 		return CodeShellNoReplyKey

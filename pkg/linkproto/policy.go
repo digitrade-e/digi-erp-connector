@@ -692,6 +692,9 @@ type PolicyDelivery struct {
 	Tenant   string         `json:"tenant,omitempty"`
 	Ring     string         `json:"ring,omitempty"`
 	Policies []SignedPolicy `json:"policies"` // the policies that name the box, at most MaxDeliveredPolicies
+	// ShellLocks are the shell locks that name the box (DIG-1760), at most MaxDeliveredShellLocks. An older box
+	// ignores this field (unknown to its decoder) and simply never holds a lock.
+	ShellLocks []SignedShellLock `json:"shellLocks,omitempty"`
 }
 
 // DecodePolicyDelivery reads a delivery frame. Unknown fields are ignored — a newer relay may add some, and an older
@@ -705,7 +708,7 @@ func DecodePolicyDelivery(b []byte) (PolicyDelivery, error) {
 	case d.V != Version:
 		return PolicyDelivery{}, refuse(CodeVersion)
 	case !ValidBoxID(d.Box), d.Tenant != "" && !ValidTenant(d.Tenant), d.Ring != "" && !ValidRing(d.Ring),
-		len(d.Policies) > MaxDeliveredPolicies:
+		len(d.Policies) > MaxDeliveredPolicies, len(d.ShellLocks) > MaxDeliveredShellLocks:
 		return PolicyDelivery{}, refuse(CodeMalformed)
 	}
 	return d, nil
