@@ -492,3 +492,19 @@ Branch `feat/v1.0.32-followups` from v1.0.31 (775d937); a security review comes 
 - A symlink is described by its target (`os.Stat`); a file that vanishes between the directory read and the stat stays
   in `files` and is left out of `fileDetails`.
 - Tests: `handlers/folders_test.go` (exact wire shape, UTC, empty folder = `[]`), `files/files_test.go`.
+
+## 2026-12-06: DB_ERROR names SQL Server's failure class (digi-mcp G-290, DIG-1740)
+
+- `GET /api/sqlqueries/{name}`: a query SQL Server failed is still `500 DB_ERROR`, now with `details.sql_error`, a
+  closed code from the error number (`queries.SQLErrorClass`, `internal/queries/sqlerror.go`): 208 `object_not_found`,
+  207 `column_not_found`, 209 `column_ambiguous`, 4104 `identifier_not_bound`, 102/156/170 `syntax_error`, 229/230
+  `permission_denied`, 245/241/8114 `conversion_failed`, 220/8115/8134 `arithmetic_error`, any other `other`. A failure
+  that is not SQL Server's (driver, network) has no `sql_error`. The message is never read, never returned.
+- The class is the first classed error of `mssql.Error.All`: the driver's own fields describe the last error, often a
+  consequence (a describe's 208 is followed by 11501 "could not be analyzed").
+- Why: digi-mcp's `sql_probe` answered a mistyped table (`ExtraNotesNames`) and a refused one alike. erp-manager's
+  helper H6 passes the class on as its probe's `run_failed` reason; digi-mcp already shows it (v0.26.61) and then
+  skips its schema diagnosis. An older erp-manager ignores `details`, an older connector sends none: each side works
+  without the other.
+- Tests: `queries/sqlerror_test.go` (every number, the chain), `handlers/sql_queries_test.go` (the envelope through a
+  fake database, no driver text in the body).

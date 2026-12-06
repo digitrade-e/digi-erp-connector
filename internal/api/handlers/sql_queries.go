@@ -20,6 +20,9 @@ import (
 // A saved query whose text is an engine directive ("-- digi-engine: <name>", queries.EngineName) is
 // answered by that engine from engines, with the same merged parameters and the same response; an
 // engine this connector does not have is a 400, never SQL.
+//
+// A query SQL Server failed is 500 DB_ERROR with the failure's class in details.sql_error (queries.SQLErrorClass: a
+// closed code from the error number, never the driver's text — digi-mcp G-290); any other failure has no details.
 func NewRunSavedQueryHandler(store *queries.Store, runner *queries.Runner, engines map[string]SavedQueryEngine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if runner == nil {
@@ -66,7 +69,7 @@ func NewRunSavedQueryHandler(store *queries.Store, runner *queries.Runner, engin
 			case errors.Is(err, queries.ErrEmptyQuery):
 				respond.Error(w, http.StatusBadRequest, "Query sql is required", "SQL_REQUIRED", nil)
 			default:
-				respond.Error(w, http.StatusInternalServerError, "Query execution failed", "DB_ERROR", nil)
+				respond.Error(w, http.StatusInternalServerError, "Query execution failed", "DB_ERROR", sqlErrorDetails(err))
 			}
 			return
 		}
@@ -83,4 +86,13 @@ func NewRunSavedQueryHandler(store *queries.Store, runner *queries.Runner, engin
 			RowsAffected: result.RowsAffected,
 		})
 	}
+}
+
+// sqlErrorDetails is DB_ERROR's details: {"sql_error": <class>} when SQL Server failed the query, the class taken from
+// its error number alone (queries.SQLErrorClass, digi-mcp G-290), else none. Never the driver's message.
+func sqlErrorDetails(err error) map[string]any {
+	if class := queries.SQLErrorClass(err); class != "" {
+		return map[string]any{"sql_error": class}
+	}
+	return nil
 }

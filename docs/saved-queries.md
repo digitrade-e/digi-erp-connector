@@ -68,7 +68,10 @@ Everything binds via `sql.Named()` — never string concatenation.
 - Plain `INSERT`/`UPDATE`/`DELETE`/`MERGE` without an `OUTPUT` clause run via
   Exec and report the real affected-row count; everything else (including
   `EXEC proc`, `WITH`, `OUTPUT`) runs via Query and returns rows
-- DB errors are never leaked: generic `500 DB_ERROR`
+- DB errors are never leaked: generic `500 DB_ERROR`. When SQL Server failed the query, `details.sql_error` carries
+  its class, chosen from the error number only (`internal/queries/sqlerror.go`; the list is in api.md): the first
+  classed error of the batch's chain, since the driver's own fields describe the last one (a describe's 208 is
+  followed by 11501). erp-manager's helper H6 passes it on as its probe's `run_failed` reason (digi-mcp G-290).
 
 ## Engine queries (internal/queries/engine.go)
 
