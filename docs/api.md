@@ -58,7 +58,7 @@ See `saved-queries.md` for the full model.
 | `/api/custom_sql/{name}` | GET | `NOT_FOUND` |
 | `/api/custom_sql/{name}` | PATCH | `INVALID_JSON`, `NOT_FOUND`, `SQL_REQUIRED` |
 | `/api/custom_sql/{name}` | DELETE | `NOT_FOUND` |
-| `/api/sqlqueries/{name}` | GET | `NOT_FOUND`, `SQL_TIMEOUT` (504), `SQL_ROW_LIMIT` (413), `DB_ERROR` |
+| `/api/sqlqueries/{name}` | GET | `NOT_FOUND`, `SQL_TIMEOUT` (504), `SQL_ROW_LIMIT` (413), `DB_ERROR` (with `details.sql_error`) |
 
 ## Files
 
@@ -188,7 +188,7 @@ Every code the API can return, with its status. Codes are stable; branch on thes
 | `STORE_ERROR` | 500 | `queries.json` could not be written — permissions or disk. |
 | `SQL_TIMEOUT` | 504 | Execution exceeded `queries.timeoutSeconds`. |
 | `SQL_ROW_LIMIT` | 413 | Result exceeded `queries.maxRows` across all recordsets. |
-| `DB_ERROR` | 500 | Query execution failed. The real driver error is in `server.log`. |
+| `DB_ERROR` | 500 | Query execution failed. On `GET /api/sqlqueries/{name}`, when SQL Server failed it, `details.sql_error` names the class from the error number alone: `object_not_found` (208), `column_not_found` (207), `column_ambiguous` (209), `identifier_not_bound` (4104), `syntax_error` (102, 156, 170), `permission_denied` (229, 230), `conversion_failed` (245, 241, 8114), `arithmetic_error` (220, 8115, 8134), else `other`; no `sql_error` when the failure was not SQL Server's. The driver's text is never returned (it can quote a row's value), and `server.log` has only the method, path and status. |
 | `DB_UNAVAILABLE` | 503 | No usable database connection. |
 | `INVALID_FILE_PATH` | 400 | Folder not exactly an `imageFolders` entry, or `fileName` was `.`/`..`/absolute, or the resolved path escaped the folder. |
 | `FILE_NOT_FOUND` | 404 / 400 | File missing (404), or the path is a directory (400). |
