@@ -185,6 +185,22 @@ Recover delivers the receipt.
 others can write to behind the link — and `ensureFolders` creates a missing one private (owner Administrators, SYSTEM
 and Administrators only). `restore <changeSet>` undoes both ([provisioning.md](provisioning.md#receipts-orders-those-settings-alone)).
 
+**A typed folder or the receipt folder** (digi-mcp G-259, features `documents_folders` / `receipts_folders`): the same,
+on `documents` (`lockdown: ["<key>"]`, `ensureFolders: ["<key>"]`) and on `receipts` (`lockdown: ["sendReceiptDir"]`,
+`ensureFolders: ["sendReceiptDir"]`). A receipt folder bound through `documents.receipts` is locked down by its key on
+`documents`.
+
+**After a folder command or a restore** (review of #44): `folder_created_private:` — the folder was made private, so an
+importer or scheduler that runs as another account cannot read it; give that account its own entry (or name it in
+`trustedWriters` and lock down with `carryOver`). `write_lost_untrusted:` — a lock-down takes write from an account
+while no trusted writer is set; if that account is the ERP's importer, its pick-up stops. `folder_acl_skipped:` — some of
+a folder's entries changed since the lock-down and were left as they are. `folder_not_restored:` — a folder's ACL was not
+put back (the rest was); put it back with `folder-acl restore` and the sha256 the warning names.
+`folder_restore_order:` — a newer change set changed the same folder; restore it first if its change should go too.
+`folder_swapped:` — something else is at the path of a folder the change set created (a link, a file, or another
+folder); it was kept and the restore refused at its end. Look at what is there, and who put it there, before anything
+is written to it.
+
 **Lock a folder down by hand** (background, for a box without the link: a stricter, simpler recipe than the command's
 masking — it replaces the folder's DACL instead of lowering it; an elevated prompt; the path is an example):
 

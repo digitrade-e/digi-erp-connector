@@ -116,16 +116,20 @@ type fakeSys struct {
 	writers    map[string][]string        // who besides the administrators can change a file (or a folder: FolderWriters)
 	accounts   map[string]dataacl.Account // LookupAccount, by lower-case name
 	// folder-acl: the folders' security (one SDDL each), plan errors, parent writers
-	folderSD      map[string]string
-	lockdownErr   map[string]error
-	mkdirErr      map[string]error // CreatePrivateFolder's error, by folder
-	parentWriters map[string][]dataacl.Writer
-	executables   map[string][]string // the plan's executable entries, by folder
-	finalPath     map[string]string   // the plan's final path, by folder (default \\?\<dir>)
-	lastExecExts  map[string]bool     // what the last plan was asked to flag
-	lastTrusted   []string            // and whom it trusted
-	lastCarry     bool                // and whether it carried over (v1.0.32)
-	carryFails    map[string]string   // trusted SIDs whose carry-over fails, with why
+	folderSD    map[string]string
+	lockdownErr map[string]error
+	mkdirErr    map[string]error // CreatePrivateFolder's error, by folder
+	afterMkdir  func(dir string) // runs after CreatePrivateFolder made dir (someone else acting mid-run)
+	// RestoreFolderACL's answer, by folder: entries skipped (gone or replaced since), an error after the put back
+	restoreSkipped map[string]int
+	restoreErr     map[string]error
+	parentWriters  map[string][]dataacl.Writer
+	executables    map[string][]string // the plan's executable entries, by folder
+	finalPath      map[string]string   // the plan's final path, by folder (default \\?\<dir>)
+	lastExecExts   map[string]bool     // what the last plan was asked to flag
+	lastTrusted    []string            // and whom it trusted
+	lastCarry      bool                // and whether it carried over (v1.0.32)
+	carryFails     map[string]string   // trusted SIDs whose carry-over fails, with why
 	// carryNotInheritable: trusted SIDs whose carried entry is not handed down to files, on how many folders
 	carryNotInheritable map[string]int
 	folderRules         FolderRules       // FolderRules (review T3); none by default
@@ -354,16 +358,26 @@ func (s *fakeSys) CreatePrivateFolder(dir string) error {
 	if err := s.mkdirErr[dir]; err != nil {
 		return err
 	}
-	return os.Mkdir(dir, 0o700)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	if s.afterMkdir != nil {
+		s.afterMkdir(dir)
+	}
+	return nil
 }
 
 func (s *fakeSys) RestoreFolderACL(dir string, entries []dataacl.FolderEntry) (int, int, error) {
 	s.call("restore-acl:" + filepath.Base(dir))
+	if err := s.restoreErr[dir]; err != nil {
+		return 0, 0, err
+	}
 	if s.folderSD == nil {
 		s.folderSD = map[string]string{}
 	}
 	s.folderSD[dir] = entries[0].SDDL
-	return len(entries), 0, nil
+	skipped := min(s.restoreSkipped[dir], len(entries))
+	return len(entries) - skipped, skipped, nil
 }
 
 // LookupAccount answers from accounts (keyed by the lower-case name).

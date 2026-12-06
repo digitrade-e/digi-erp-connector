@@ -45,6 +45,15 @@ type ReceiptsInput struct {
 	AcceptUnreadable *int    `json:"acceptUnreadable,omitempty"`
 	AssumeIdle       bool    `json:"assumeIdle,omitempty"`
 	Expect           *Expect `json:"expect,omitempty"`
+	// EnsureFolders and Lockdown (digi-mcp G-259, feature receipts_folders)
+	// name the receipt folder this command binds — sendReceiptDir — as the
+	// orders command's do (documents_folders.go): created private when
+	// missing; locked down as folder-acl's lockdown does, before it is bound,
+	// when others can write to it (instead of folder_writable). CarryOver is
+	// folder-acl's carryOver. Both are in the change set's pre-image.
+	EnsureFolders []string `json:"ensureFolders,omitempty"`
+	Lockdown      []string `json:"lockdown,omitempty"`
+	CarryOver     bool     `json:"carryOver,omitempty"`
 }
 
 // OrdersInput is the orders command's stdin. Each field left out keeps the
@@ -146,8 +155,18 @@ func (in ReceiptsInput) Validate(linked bool, systemDirs []string) *Refusal {
 	if r := validateHeader(in.Version, in.ChangeSet, in.Expect); r != nil {
 		return r
 	}
-	if in.SendReceiptDir == nil && in.HasReceiptBatFile == nil && in.HasReceiptParamFile == nil && in.ReceiptCardNames == nil {
+	if in.SendReceiptDir == nil && in.HasReceiptBatFile == nil && in.HasReceiptParamFile == nil && in.ReceiptCardNames == nil &&
+		len(in.EnsureFolders) == 0 && len(in.Lockdown) == 0 {
 		return refuse(CodeSpecInvalid, "name at least one receipt setting", "the input changes nothing")
+	}
+	if r := validReceiptFolders("ensureFolders", in.EnsureFolders); r != nil {
+		return r
+	}
+	if r := validReceiptFolders("lockdown", in.Lockdown); r != nil {
+		return r
+	}
+	if in.CarryOver && len(in.Lockdown) == 0 {
+		return refuse(CodeSpecInvalid, "leave carryOver out, or name the folder to lock down", "carryOver is lockdown's")
 	}
 	if r := validAcceptUnreadable(in.AcceptUnreadable); r != nil {
 		return r
@@ -272,18 +291,36 @@ func (a *applier) checkReceipts(in ReceiptsInput) error {
 	if err := a.checkSetFolderPaths(); err != nil { // review T3, behind the link
 		return err
 	}
+	// digi-mcp G-259: the folder this command creates, before the check that
+	// refuses a missing one; a lockdown names a folder this command binds.
+	if err := a.planCreatesFor(in.EnsureFolders, func(string) string { return receiptFolderPath(t) }, receiptFolderUnknownFix(t), CodeReceiptDirMissing); err != nil {
+		return err
+	}
+	if len(in.Lockdown) > 0 && receiptFolderPath(t) == "" {
+		return refuse(CodeFolderUnknown, receiptFolderUnknownFix(t), "lockdown names %s, but this command leaves the box with no such folder", FolderRoleSendReceiptDir)
+	}
 	if !t.ReceiptsConfigured() {
 		return nil
 	}
 	// The receipt folder: documents.receipts.folder's path when bound (plan
 	// 087), else sendReceiptDir.
 	if dir := t.ReceiptDir(); dir != "" {
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			return refuse(CodeReceiptDirMissing, "create the folder the receipt importer reads", "the receipt folder %s is not a folder on this machine", dir)
+		if !a.willCreate(dir) {
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				return refuse(CodeReceiptDirMissing, "create the folder the receipt importer reads, or name sendReceiptDir in ensureFolders",
+					"the receipt folder %s is not a folder on this machine", dir)
+			}
 		}
-		// Review R1a: refused only when the receipt folder moves (or receipts
-		// start); left where it was, it is reported, not refused.
-		if cur := a.cur.ReceiptDir(); cur == "" || !sameFolder(cur, dir) {
+		switch cur := a.cur.ReceiptDir(); {
+		case slices.Contains(in.Lockdown, FolderRoleSendReceiptDir):
+			// digi-mcp G-259: locked down before it is bound (moved or not),
+			// never refused for its writers.
+			if err := a.lockdownForBinding(FolderRoleSendReceiptDir, dir, in.CarryOver); err != nil {
+				return err
+			}
+		case cur == "" || !sameFolder(cur, dir):
+			// Review R1a: refused only when the receipt folder moves (or
+			// receipts start); left where it was, it is reported, not refused.
 			if err := a.checkFolderWriters("the receipt folder", dir, in.AllowWritable); err != nil {
 				return err
 			}
