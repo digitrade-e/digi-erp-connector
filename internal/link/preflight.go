@@ -52,6 +52,15 @@ type PreflightEnv struct {
 	RootCAs        *x509.CertPool // nil = the system's (tests set their own)
 	Dial           func(ctx context.Context, network, addr string) (net.Conn, error)
 	Resolve        func(ctx context.Context, host string) ([]string, error)
+	// PairRelay is the relay to check in place of link.yaml's: preflight's --relay, a canonical wss://<host>/link.
+	// "" = link.yaml's relay, else the default (unchanged).
+	PairRelay string
+}
+
+// givenAnotherRelay says PairRelay is not the relay link.yaml names (or, with no relay line, the default).
+func (env PreflightEnv) givenAnotherRelay() bool {
+	cur := env.State.RelayURL()
+	return env.PairRelay != "" && cur != env.PairRelay && !sameRelay(cur, env.PairRelay)
 }
 
 // MaxClockSkew is how far this server's clock may be from the relay's: a
@@ -59,7 +68,10 @@ type PreflightEnv struct {
 // future is refused (plan 083 §8 A17).
 const MaxClockSkew = 2 * time.Minute
 
-// Preflight runs the checks in order. Network checks after a failed one are skipped.
+// Preflight runs the checks in order. Network checks after a failed one are skipped. With env.PairRelay (plan 103: the
+// relay a pairing token names) they check that relay through link.yaml's proxy, and take nothing from link.yaml's
+// relay: it is not looked up or dialled, and one that is no URL stops nothing. Only the "this server" line reads it,
+// to name the relay a paired server is at.
 func Preflight(ctx context.Context, env PreflightEnv) []Check {
 	if env.Now == nil {
 		env.Now = time.Now
@@ -97,6 +109,11 @@ func Preflight(ctx context.Context, env PreflightEnv) []Check {
 		}
 	}
 	switch {
+	case env.State.Box != "" && env.givenAnotherRelay():
+		// pair refuses a paired server whatever its token names (already_paired): only the signed relay-move moves it
+		add(CheckWarn, "this server", "paired with Digitrade as "+env.State.Box+" at "+RelayHost(env.State.RelayURL())+
+			": a pairing code for "+RelayHost(env.PairRelay)+" will not be used, and a reinstall keeps the pairing",
+			"leave the pairing code empty; Digitrade moves a paired server to another relay itself")
 	case env.State.Box != "":
 		add(CheckOK, "this server", "paired with Digitrade as "+env.State.Box+": a reinstall keeps the pairing", "")
 	case env.Daemon != nil:
@@ -107,9 +124,17 @@ func Preflight(ctx context.Context, env PreflightEnv) []Check {
 		}
 	}
 
-	relay, err := url.Parse(env.State.RelayURL())
+	target := env.State.RelayURL()
+	if env.PairRelay != "" {
+		target = env.PairRelay
+	}
+	relay, err := url.Parse(target)
 	if err != nil || relay.Host == "" {
-		add(CheckStop, "relay", fmt.Sprintf("link.yaml relay %q is not a URL", env.State.Relay), "remove relay: from link.yaml")
+		if env.PairRelay != "" { // the command never gives one: RelayArg made it
+			add(CheckStop, "relay", "the relay to check is not a URL", "give --relay a relay's own name, or wss://<name>/link")
+		} else {
+			add(CheckStop, "relay", fmt.Sprintf("link.yaml relay %q is not a URL", env.State.Relay), "remove relay: from link.yaml")
+		}
 		return out
 	}
 	httpsURL := *relay

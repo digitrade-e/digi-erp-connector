@@ -1,6 +1,7 @@
 package link
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/digitrade-e/digi-erp-connector/pkg/linkproto"
@@ -44,6 +45,22 @@ func RelayArg(v string) (string, error) {
 		return u, nil
 	}
 	return RelayOfHost(v)
+}
+
+// RelayHost is a relay URL's host for a message, never its credentials; the line as it is when it names no host (a
+// relay line written by hand). A byte outside printable ASCII is shown as ?: setup shows these messages through an
+// AnsiString.
+func RelayHost(relay string) string {
+	host := withoutCredentials(relay)
+	if u, err := url.Parse(host); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r > 0x7e {
+			return '?'
+		}
+		return r
+	}, host)
 }
 
 // SplitPairToken splits CODE or CODE@<relay host>. code is ABCDE-FGHJK; relay is "" for a bare code, else the relay's

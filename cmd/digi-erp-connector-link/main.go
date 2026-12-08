@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/signal"
 	"os/user"
@@ -31,7 +30,7 @@ const usage = `digi-erp-connector-link — the connector's outbound link to Digi
   digi-erp-connector-link status        print the relay, the box id and whether commands are on
   digi-erp-connector-link shell on [--domain-controller] [--unless-decided]|off|status   the remote shell (plan 094): off unless an administrator here turns it on (setup does on a first install)
   digi-erp-connector-link version       print the build
-  digi-erp-connector-link preflight     check this server can reach Digitrade, the way the service will (setup runs it)
+  digi-erp-connector-link preflight [--relay <name>]   check this server can reach Digitrade, the way the service will (setup runs it); --relay checks that relay instead of link.yaml's
   digi-erp-connector-link run           run in the foreground (the service does this itself)
   digi-erp-connector-link upgrade-run <ticket>   the upgrade runner the link starts itself (plan 086); not for a person
 
@@ -95,12 +94,12 @@ func main() {
 		}
 		exitOn(shellCommand(m.Store(), args[1], args[2:]...))
 	case "preflight":
-		// Writes nothing: no keys, no link.yaml. Exit 0 ready, 3 with warnings, 1 a STOP.
-		st, err := m.Store().LoadState()
-		exitOn(err)
-		env := link.PreflightEnv{State: st, Proxy: &link.ProxyFinder{Explicit: st.Proxy}, UserProxy: link.UserProxy,
-			Daemon: func() (string, error) { c, err := config.Load(); return c.APIListen, err }}
-		link.PlatformPreflight(&env)
+		// Writes nothing: no keys, no link.yaml. Exit 0 ready, 3 with warnings, 1 a STOP, 2 the arguments are wrong.
+		env, code, err := preflightEnv(m, args[1:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(code)
+		}
 		cs := link.Preflight(context.Background(), env)
 		fmt.Print(link.FormatChecks(cs))
 		os.Exit(link.PreflightExit(cs))
@@ -234,25 +233,52 @@ func shellCommand(store *link.Store, op string, flags ...string) error {
 
 // pairMessage is what pair prints, and setup shows through an AnsiString: ASCII, the relay by its host, never the code.
 func pairMessage(p link.Paired) string {
-	relay := relayHost(p.Relay)
+	relay := link.RelayHost(p.Relay)
 	msg := fmt.Sprintf("Pairing code stored. The link redeems it at %s (outbound HTTPS, port 443).\n", relay)
 	if p.Replaced != "" {
-		msg += fmt.Sprintf("link.yaml named %s before; it now names %s.\n", relayHost(p.Replaced), relay)
+		msg += fmt.Sprintf("link.yaml named %s before; it now names %s.\n", link.RelayHost(p.Replaced), relay)
 	}
 	return msg + fmt.Sprintf("Read this fingerprint to Digitrade:\n\n    %s\n\n", p.Fingerprint)
 }
 
-// relayHost is a relay URL's host for a message, or the URL as it is when it names none (a relay line written by
-// hand). A byte outside printable ASCII is shown as ?.
-func relayHost(relay string) string {
-	host := relay
-	if u, err := url.Parse(relay); err == nil && u.Host != "" {
-		host = u.Host
+// preflightRelay is the relay preflight is told to check. args is what follows "preflight": nothing ("": link.yaml's
+// relay, else the default), --relay <v> or --relay=<v>, v a relay's own name or wss://<name>/link. Anything else is an
+// error, in the words the person at the server reads; it does not repeat the argument.
+func preflightRelay(args []string) (string, error) {
+	v := ""
+	switch {
+	case len(args) == 0:
+		return "", nil
+	case len(args) == 2 && args[0] == "--relay":
+		v = args[1]
+	case len(args) == 1 && strings.HasPrefix(args[0], "--relay="):
+		v = strings.TrimPrefix(args[0], "--relay=")
 	}
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r > 0x7e {
-			return '?'
-		}
-		return r
-	}, host)
+	if v == "" {
+		return "", errors.New("preflight takes no argument, or --relay <a Digitrade relay's name>; nothing was checked")
+	}
+	relay, err := link.RelayArg(v)
+	if err != nil {
+		return "", errors.New("--relay does not name a Digitrade relay (" + link.HubRelayHost + ", or one name under " +
+			link.ClientRelayZone + "); nothing was checked")
+	}
+	return relay, nil
+}
+
+// preflightEnv is what preflight checks: link.yaml's state, the relay --relay names, and the proxy and the connector
+// as the service finds them. With err, code is the exit code: 2 the arguments are wrong, and then link.yaml was not
+// read; 1 link.yaml does not parse. It dials nothing and writes nothing.
+func preflightEnv(m link.Machine, args []string) (env link.PreflightEnv, code int, err error) {
+	relay, err := preflightRelay(args)
+	if err != nil {
+		return env, 2, err
+	}
+	st, err := m.Store().LoadState()
+	if err != nil {
+		return env, 1, err
+	}
+	env = link.PreflightEnv{State: st, PairRelay: relay, Proxy: &link.ProxyFinder{Explicit: st.Proxy}, UserProxy: link.UserProxy,
+		Daemon: func() (string, error) { c, err := config.Load(); return c.APIListen, err }}
+	link.PlatformPreflight(&env)
+	return env, 0, nil
 }
