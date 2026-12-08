@@ -87,6 +87,9 @@ var List = []Feature{
 	// document type each becomes (internal/provision state_document_codes.go) — what an order's documentId, or the
 	// connector's own 30 / 32 / 40 / 74, would create in this company.
 	{Name: "document_codes", Inputs: []string{"state.documentCodes"}},
+	// plan 103 phase 4: a pairing token may name its relay. digi-mcp hands a CODE@host token only to an installer whose
+	// build lists this.
+	{Name: "pair_relay", Other: "pair CODE@<relay host> (the Hub's name or one label under relay.digitrade-admin.org) writes relay: to link.yaml before the link dials; preflight --relay <name or wss URL>; setup's pairing page and /PAIRCODE= take the token"},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.

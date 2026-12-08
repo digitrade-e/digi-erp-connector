@@ -65,6 +65,8 @@ type Config struct {
 	LiveEvery    time.Duration // default 60 s (§11 finding 6)
 	LiveTimeout  time.Duration // default 15 s
 	PendingRetry time.Duration // default 30 s while a pairing waits for confirmation
+	// PairPoll is how often a link that is not paired yet reads link.yaml again while it waits to retry; default 15 s.
+	PairPoll time.Duration
 
 	// AutoEvery is the auto-update check's period (plan 088), default 10 min ± 1 min; negative: no scheduler (tests
 	// call autoCheck themselves). AutoFirst is the first check's delay after start, default 1–3 min.
@@ -203,6 +205,9 @@ func New(cfg Config) *Link {
 	if cfg.PendingRetry == 0 {
 		cfg.PendingRetry = 30 * time.Second
 	}
+	if cfg.PairPoll <= 0 {
+		cfg.PairPoll = 15 * time.Second
+	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = http.DefaultClient
 	}
@@ -297,13 +302,53 @@ func (l *Link) Run(ctx context.Context) error {
 			default:
 				l.cfg.Log.Warn(fmt.Sprintf("link: %v; next try in %s", err, wait.Round(time.Second)))
 			}
-			sleep(ctx, wait)
+			if errors.Is(err, errPending) {
+				sleep(ctx, wait) // a code redeemed: connect wrote the box id itself, link.yaml differs from st by no pair
+			} else {
+				l.waitToRetry(ctx, st, wait)
+			}
 			continue
 		}
 		backoff = time.Second
 		l.serve(ctx, c)
 	}
 	return ctx.Err()
+}
+
+// waitToRetry sleeps wait before the next dial. A box not paired yet stops waiting once link.yaml's pairing code or
+// relay differ from st's: a person ran pair again (plan 103 B3.6). It stops for a box id put into link.yaml too. The
+// relay is compared as the link dials it: no relay line and a line that names the default are one relay. st is what
+// the link tried last, so the file as it was wakes nothing, however often it is written again: the relay gets one
+// Hello per refused code per wait. A file that cannot be read, or that holds no code to try (one caught half-written),
+// is looked at again in PairPoll.
+func (l *Link) waitToRetry(ctx context.Context, st State, wait time.Duration) {
+	// A paired box's refusal is not pair's to change; a wait this short ends before the first look; and a Link that
+	// New did not build has no PairPoll, which a ticker would panic on.
+	if st.Box != "" || l.cfg.PairPoll <= 0 || wait <= l.cfg.PairPoll {
+		sleep(ctx, wait)
+		return
+	}
+	end := time.NewTimer(wait)
+	defer end.Stop()
+	poll := time.NewTicker(l.cfg.PairPoll)
+	defer poll.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-end.C:
+			return
+		case <-poll.C:
+			now, err := l.cfg.Store.LoadState()
+			if err != nil {
+				continue
+			}
+			if now.Box != "" || (now.PairCode != "" && (now.PairCode != st.PairCode || now.RelayURL() != st.RelayURL())) {
+				l.cfg.Log.Info("link: link.yaml changed while the link waited; trying again now")
+				return
+			}
+		}
+	}
 }
 
 // setCurrent names the connection unsolicited reports go to (plan 088): the one the link serves.

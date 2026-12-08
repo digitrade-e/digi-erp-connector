@@ -330,6 +330,12 @@ func startBox(t *testing.T, r *fakeRelay, st State, team linkproto.Keyring, api 
 	if err := store.SaveState(st); err != nil {
 		t.Fatal(err)
 	}
+	return startBoxOn(t, store, keys, team, api, tune)
+}
+
+// startBoxOn starts a link on a store the test prepared: its link.yaml and its keys.
+func startBoxOn(t *testing.T, store *Store, keys linkproto.BoxKeys, team linkproto.Keyring, api string, tune func(*Config)) *box {
+	t.Helper()
 	b := &box{store: store, keys: keys, runner: &fakeRunner{}, log: &testLog{}, done: make(chan struct{})}
 	cfg := Config{Store: store, Keys: keys, Team: team, Build: "test", Host: "SQLSRV", Domain: "b4l.local", DomainRole: 3,
 		APIAddr: api, Runner: b.runner, InstallDir: t.TempDir(), Log: b.log, PendingRetry: 50 * time.Millisecond,
@@ -702,6 +708,204 @@ func TestAnUnpairedLinkLooksAgainSoon(t *testing.T) {
 	_, wait, err := l.connect(context.Background(), State{}, true)
 	if !errors.Is(err, errNotPaired) || wait <= 0 || wait > 15*time.Second {
 		t.Fatalf("an unpaired box: %v, next look in %s", err, wait)
+	}
+}
+
+// pairPoll makes a link look at link.yaml every 20 ms while it waits to dial again, and wait a minute for a redeemed
+// code's confirmation: once a test's code is redeemed the relay sees no further Hello, so a count of them is exact.
+func pairPoll(c *Config) { c.PairPoll, c.PendingRetry = 20*time.Millisecond, time.Minute }
+
+// Plan 103 (B3.6): a relay that refuses a pairing code keeps the link away for 10 minutes. While it waits, the link
+// reads link.yaml every PairPoll, and a code stored there since (pair run again; setup's second run) is tried at
+// once. The file as it was wakes nothing, however often it is written again with the same code and relay, and neither
+// does a file that does not parse or one that holds no code: the relay sees one Hello per refused code.
+func TestACorrectedPairingCodeIsTriedWithoutWaitingOutTheRefusal(t *testing.T) {
+	r := newRelay(t) // it made no code: whatever the box sends is refused pair_code_expired
+	_, kr := team(t, 1)
+	b := startBox(t, r, State{PairCode: "ZZZZZ-ZZZZZ"}, kr, "127.0.0.1:1", pairPoll)
+	waitFor(t, "the refused code's Hello", func() bool { return r.hellos.Load() == 1 })
+	refused, err := b.store.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 { // 300 ms: fifteen looks at link.yaml
+		switch i % 3 {
+		case 0:
+			err = b.store.SaveState(refused)
+		case 1:
+			err = os.WriteFile(b.store.statePath(), []byte("relay: [\n"), 0o600)
+		case 2:
+			err = b.store.SaveState(State{Relay: refused.Relay})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got, woke := r.hellos.Load(), b.log.has("link.yaml changed while the link waited"); got != 1 || woke {
+		t.Fatalf("link.yaml held nothing new to try, and the link stopped waiting: %d Hellos, its own line logged: %v", got, woke)
+	}
+
+	r.mu.Lock()
+	r.codes["ABCDEFGHJK"] = "bfl-read"
+	r.mu.Unlock()
+	if err := b.store.SaveState(State{Relay: refused.Relay, PairCode: "ABCDE-FGHJK"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the corrected code to be redeemed", func() bool { st, _ := b.store.LoadState(); return st.Box == "bfl-read" })
+	if got := r.hellos.Load(); got != 2 {
+		t.Fatalf("%d Hellos, want two: the refused code's and the corrected one's", got)
+	}
+}
+
+// Setup starts the link first and runs pair a moment later, so the new code can land while the old one is still on
+// its way to the relay. The link compares link.yaml with what it sent, not with what the file held when the wait
+// began: that code is not missed.
+func TestAPairingCodeStoredWhileTheOldOneIsOnItsWayIsNotMissed(t *testing.T) {
+	r := newRelay(t)
+	hold := make(chan struct{})
+	r.mu.Lock()
+	r.hold = hold
+	r.codes["ABCDEFGHJK"] = "bfl-read"
+	r.mu.Unlock()
+	_, kr := team(t, 1)
+	b := startBox(t, r, State{PairCode: "ZZZZZ-ZZZZZ"}, kr, "127.0.0.1:1", pairPoll)
+	waitFor(t, "the link to dial with the old code", func() bool { return r.reqs.Load() == 1 })
+	st, err := b.store.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.PairCode = "ABCDE-FGHJK"
+	if err := b.store.SaveState(st); err != nil {
+		t.Fatal(err)
+	}
+	close(hold) // the relay now reads the Hello, which carries the old code, and refuses it
+	waitFor(t, "the code stored during the refused dial to be redeemed", func() bool {
+		st, _ := b.store.LoadState()
+		return st.Box == "bfl-read"
+	})
+	if got := r.hellos.Load(); got != 2 {
+		t.Fatalf("%d Hellos, want two: the old code's and the new one's", got)
+	}
+}
+
+// What bounds the early try: link.yaml then holds what was tried. A second code the relay refuses too gets one Hello,
+// and the 10 minutes start over.
+func TestACorrectedCodeTheRelayRefusesTooIsTriedOnce(t *testing.T) {
+	r := newRelay(t)
+	_, kr := team(t, 1)
+	b := startBox(t, r, State{PairCode: "ZZZZZ-ZZZZZ"}, kr, "127.0.0.1:1", pairPoll)
+	waitFor(t, "the first refused code's Hello", func() bool { return r.hellos.Load() == 1 })
+	st, err := b.store.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.PairCode = "YYYYY-YYYYY"
+	if err := b.store.SaveState(st); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the second refused code's Hello", func() bool { return r.hellos.Load() == 2 })
+	time.Sleep(300 * time.Millisecond)
+	if got := r.hellos.Load(); got != 2 {
+		t.Fatalf("a second refused code was sent again inside its wait: %d Hellos", got)
+	}
+}
+
+// Rule 2's other half: a box id put into link.yaml (a file brought back by hand) ends the wait too, and the link
+// dials as that box.
+func TestABoxIdPutIntoLinkYamlEndsTheWaitToo(t *testing.T) {
+	r := newRelay(t)
+	_, kr := team(t, 1)
+	b := startBox(t, r, State{PairCode: "ZZZZZ-ZZZZZ"}, kr, "127.0.0.1:1", pairPoll)
+	waitFor(t, "the refused code's Hello", func() bool { return r.hellos.Load() == 1 })
+	st, err := b.store.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.store.SaveState(State{Relay: st.Relay, Box: "bfl-read"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the link to dial as the box", func() bool { return b.log.has(`"box_unknown"`) })
+	if got := r.hellos.Load(); got != 2 {
+		t.Fatalf("%d Hellos, want two: the refused code's and the box's", got)
+	}
+}
+
+// With nothing new in link.yaml the wait is waited out: the link looks at the file every PairPoll and goes on
+// waiting until the wait's own timer ends it.
+func TestWaitToRetryWaitsTheWholeWaitWhenNothingChanges(t *testing.T) {
+	store := &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}
+	st := State{PairCode: "X"}
+	if err := store.SaveState(st); err != nil {
+		t.Fatal(err)
+	}
+	log := &testLog{}
+	l := New(Config{Store: store, Log: log, PairPoll: 20 * time.Millisecond})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	l.waitToRetry(ctx, st, 100*time.Millisecond)
+	if took := time.Since(start); took < 100*time.Millisecond || ctx.Err() != nil {
+		t.Fatalf("a 100 ms wait with link.yaml unchanged took %s (the 10 s limit: %v)", took, ctx.Err())
+	}
+	if log.has("link.yaml changed while the link waited") {
+		t.Fatal("the link says link.yaml changed, and it did not")
+	}
+}
+
+// New gives a link the 15 s look; a zero or a negative PairPoll never reaches the ticker.
+func TestNewDefaultsPairPollTo15Seconds(t *testing.T) {
+	for _, given := range []time.Duration{0, -time.Second} {
+		if got := New(Config{PairPoll: given}).cfg.PairPoll; got != 15*time.Second {
+			t.Errorf("New with PairPoll %s gives %s, want 15 s", given, got)
+		}
+	}
+}
+
+// A Link that New did not build has no PairPoll. Its wait is the plain sleep: a ticker of zero panics.
+func TestWaitToRetryWithoutAPairPollIsThePlainSleep(t *testing.T) {
+	l := &Link{cfg: Config{Store: &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}, Log: &testLog{}}}
+	start := time.Now()
+	l.waitToRetry(context.Background(), State{PairCode: "X"}, 50*time.Millisecond)
+	if took := time.Since(start); took < 50*time.Millisecond {
+		t.Fatalf("a 50 ms wait took %s", took)
+	}
+}
+
+// A paired box's refusals (box_unknown, box_key_changed, box_disabled) are waited out as before: pair cannot change
+// them, so a pairCode line someone adds by hand wakes nothing.
+func TestAPairedBoxStillWaitsOutARefusal(t *testing.T) {
+	r := newRelay(t) // it knows no box: box_unknown
+	_, kr := team(t, 1)
+	b := startBox(t, r, State{Box: "bfl-read"}, kr, "127.0.0.1:1", pairPoll)
+	waitFor(t, "the unknown box's Hello", func() bool { return r.hellos.Load() == 1 })
+	st, err := b.store.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.PairCode = "ABCDE-FGHJK"
+	if err := b.store.SaveState(st); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := r.hellos.Load(); got != 1 {
+		t.Fatalf("a paired box dialled again inside its refusal's wait: %d Hellos", got)
+	}
+}
+
+// The link writes link.yaml itself when a code is redeemed (the box id in, the code out). That is not a person's
+// pair: the wait for a human to confirm the fingerprint stays PendingRetry.
+func TestARedeemedCodeStillWaitsThePendingRetry(t *testing.T) {
+	r := newRelay(t)
+	r.mu.Lock()
+	r.codes["ABCDEFGHJK"] = "bfl-read"
+	r.mu.Unlock()
+	_, kr := team(t, 1)
+	b := startBox(t, r, State{PairCode: "ABCDE-FGHJK"}, kr, "127.0.0.1:1", pairPoll)
+	waitFor(t, "the code to be redeemed", func() bool { st, _ := b.store.LoadState(); return st.Box == "bfl-read" })
+	time.Sleep(300 * time.Millisecond)
+	if got := r.hellos.Load(); got != 1 {
+		t.Fatalf("the link dialled again before PendingRetry: %d Hellos", got)
 	}
 }
 

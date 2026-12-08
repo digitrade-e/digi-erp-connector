@@ -109,30 +109,73 @@ func (m Machine) Config() (Config, error) {
 	}, nil
 }
 
-// Pair stores a pairing code for the service to redeem and returns the
-// fingerprint the person at the server reads to us (plan 083 §8 A8).
-func (m Machine) Pair(code string) (string, error) {
-	norm, err := linkproto.NormalizePairCode(code)
+// Paired is what pair stored.
+type Paired struct {
+	Fingerprint string // what the person reads to Digitrade
+	Relay       string // where the link redeems the code: link.yaml's relay, else DefaultRelay; no credentials
+	Replaced    string // the relay link.yaml named before, when the token put another in its place; else ""
+}
+
+// PairRefusal is why pair stored nothing: a stable code, and the text the person at the server reads.
+type PairRefusal struct{ Code, Message string }
+
+func (e *PairRefusal) Error() string { return e.Message }
+
+// CodeAlreadyPaired: link.yaml has a box id — the server is paired, or it redeemed a code and waits for confirmation.
+const CodeAlreadyPaired = "already_paired"
+
+// Pair stores a pairing token for the service to redeem and returns the fingerprint the person at the server reads to
+// us (plan 083 §8 A8). The token is the code, or CODE@<relay host> (plan 103): with a host, link.yaml's relay and the
+// code go in one save, so the link never reads the code without its relay and shows it to another. A bare code leaves
+// the relay line as it is. A server with a box id is refused whatever the token names — it moves to another relay only
+// by the signed relay-move — and so is a link.yaml with a key this build does not know, which the rewrite would drop.
+// A refusal makes no key and writes nothing.
+func (m Machine) Pair(token string) (Paired, error) {
+	code, relay, err := SplitPairToken(token)
 	if err != nil {
-		return "", errors.New("that is not a pairing code: ten letters and digits, like ABCDE-FGHJK")
+		return Paired{}, pairTokenRefusal(err)
 	}
 	store := m.Store()
 	st, err := store.LoadState()
 	if err != nil {
-		return "", err
+		return Paired{}, err
+	}
+	if st.UnknownKeys() {
+		return Paired{}, &PairRefusal{Code: codeStateUnreadable, Message: "link.yaml names a key this build does not know: correct or remove " +
+			"that line, then pair again (storing the code would rewrite the file without it); nothing was stored"}
 	}
 	if st.Box != "" {
-		return "", fmt.Errorf("this server is already paired as %s; remove link.yaml's box only on Digitrade's request", st.Box)
+		return Paired{}, &PairRefusal{Code: CodeAlreadyPaired, Message: fmt.Sprintf("this server is already paired as %s; remove link.yaml's "+
+			"box only on Digitrade's request (a paired server moves to another relay only on Digitrade's signed command)", st.Box)}
 	}
 	keys, err := m.Keys()
 	if err != nil {
-		return "", err
+		return Paired{}, err
 	}
-	st.PairCode = norm[:5] + "-" + norm[5:]
+	p := Paired{Fingerprint: keys.Public().Fingerprint()}
+	if relay != "" {
+		if st.Relay != "" && st.Relay != relay && !sameRelay(st.Relay, relay) {
+			p.Replaced = withoutCredentials(st.Relay)
+		}
+		st.Relay = relay
+	}
+	st.PairCode = code
 	if err := store.SaveState(st); err != nil {
-		return "", err
+		return Paired{}, err
 	}
-	return keys.Public().Fingerprint(), nil
+	p.Relay = withoutCredentials(st.RelayURL())
+	return p, nil
+}
+
+// pairTokenRefusal is SplitPairToken's refusal in the words the person at the server reads. Neither carries the token.
+func pairTokenRefusal(err error) *PairRefusal {
+	var r *linkproto.Refusal
+	if errors.As(err, &r) && r.Code == CodePairRelayRefused {
+		return &PairRefusal{Code: CodePairRelayRefused, Message: "the relay named after the @ is not Digitrade's (" + HubRelayHost +
+			", or one name under " + ClientRelayZone + "): copy the pairing code exactly as Digitrade sent it; nothing was stored"}
+	}
+	return &PairRefusal{Code: linkproto.CodeBadPairCode, Message: "that is not a pairing code: ten letters and digits, like ABCDE-FGHJK, " +
+		"or ABCDE-FGHJK@<relay name> exactly as Digitrade sent it; nothing was stored"}
 }
 
 // LocalAddr is where the link reaches the daemon: its apiListen, with an
