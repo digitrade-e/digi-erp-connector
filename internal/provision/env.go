@@ -112,6 +112,9 @@ type Database interface {
 	// database (hasavshevet.CheckImportUser over Users, CompanyDefenitions and
 	// GeneralPermissions); database must have passed hasavshevet.IsSafeDBName.
 	ImportUser(ctx context.Context, database, login string) (hasavshevet.ImportUser, error)
+	// DocumentCodes reads the company's Hashavshevet-6 document codes in database (hasavshevet.ReadDocumentCodes:
+	// one bounded SELECT over DocumentsDefV6 and DocumentsDef); database must have passed hasavshevet.IsSafeDBName.
+	DocumentCodes(ctx context.Context, database string) (hasavshevet.DocumentCodes, error)
 	Close() error
 }
 

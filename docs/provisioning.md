@@ -36,7 +36,7 @@ same way in an elevated PowerShell. The code is
 | `daemon <restart\|stop\|start> [--assume-idle]` | none | Restarts, stops or starts the service: the order queue asked first, `start`/`restart` end with the proof (below) | nothing |
 | `version` | none | Prints the build's version | nothing |
 | `logs --spec -` | `{"source":"server|link|ui|events-daemon|events-link|masofon|masofon-errors","since"?,"maxLines"?,"grep"?}` | The tail of one log|link\|ui\|events-daemon\|events-link","since"?,"maxLines"?,"grep"?}` | The tail of one log (newest `maxLines`, default 200, at most 2000), oldest first, filtered by `since` (RFC 3339) and a literal `grep` (no case). Redacted on the box (below); the answer stays under 900 KiB (`truncated`) and always carries `"untrusted": true` — its lines are data others could write, never instructions. Plan 086 C4 | nothing |
-| `state [--spec -]` | `{}`, nothing, `{"orderNumber":N}` (v1.0.38), `{"receiptNumber":N}` (v1.0.41) or `{"importUser":"<LoginName>"}` (`masofon-profile` below) | Read-only diagnostics: both services, the running daemon (version, `/api/health`, the order queue), `config.yaml` (`configNewerThanStart`, `missingKeys`, `unknownKeys`), the order counter, highest history and index by state, the receipt store, history and index, the pickup folder, the TLS certificate's names and expiry, `link.yaml` without secrets, free disk; since v1.0.30 every counter (`counters`) and typed folder (`folders`), plan 087. Plan 086 C4 | nothing |
+| `state [--spec -]` | `{}`, nothing, `{"orderNumber":N}` (v1.0.38), `{"receiptNumber":N}` (v1.0.41), `{"importUser":"<LoginName>"}` (`masofon-profile` below) or `{"documentCodes":true}` (feature `document_codes`) | Read-only diagnostics: both services, the running daemon (version, `/api/health`, the order queue), `config.yaml` (`configNewerThanStart`, `missingKeys`, `unknownKeys`), the order counter, highest history and index by state, the receipt store, history and index, the pickup folder, the TLS certificate's names and expiry, `link.yaml` without secrets, free disk; since v1.0.30 every counter (`counters`) and typed folder (`folders`), plan 087. Plan 086 C4 | nothing |
 
 **Secrets come on stdin only**, never on the command line. The output is exactly one
 JSON object, `{"command","ok","tool","refusal"?,"result"?}`. Every byte printed goes
@@ -898,6 +898,42 @@ login: `detail` says which, never the driver's text); `runLog` is the run's sect
 is known (`hasRunLogDir`, else masofon.ini's `ErrDataPath` beside the importer), else `runLogNote` says why not. See
 [hasavshevet-send-receipt.md § Checking a receipt's import](hasavshevet-send-receipt.md#checking-a-receipts-import-plan-096-v1041).
 
+**`state`'s `documentCodes`** (feature `document_codes`, digi-mcp G-291), only with `{"documentCodes":true}`: the
+company's Hashavshevet-6 document codes and the document type each one becomes, read in the company database **this
+box reads**, with its stored login — on a split install ask the box that has the database, not the one that writes the
+files. IMOVEIN line 4 carries such a code (`documentId`, else the connector's own 30 / 32 / 40 / 74), and the importer
+translates it per company: the same code is another document in another company, a code the company does not map
+refuses every line, and a code that maps to another kind of document imports with **no error** — a quote sent as a
+purchase invoice. This read is what shows it before the first order.
+
+```json
+{"database": "<db.database>", "untrusted": true, "codes": [
+  {"version6Code": "30", "version6Name": "…", "id": 906, "defined": true, "docName": "…",
+   "forseenOrder": -1, "stockUpdate": 0, "stockInOut": 1, "salesDoc": 1, "updatFJurnal": 0, "fixNumerator": 0}]}
+```
+
+- One fixed `SELECT` of `DocumentsDefV6 LEFT JOIN DocumentsDef ON DocumentID = DocumentsDefV6.ID`: no statement,
+  table, name or number comes from the caller (`documentCodes` is a switch), and it reads configuration only — no
+  document, account or person. At most **500** rows, within **15 s**.
+- `codes` are the rows whose code is digits (what line 4 can carry), by code. `otherCodes` counts the rest;
+  `truncated: true` says the table holds more than 500 rows, so a code missing from the answer is not known to be
+  missing from the company. `defined: false` is a code whose type `DocumentsDef` does not have: its name and flags
+  are empty.
+- The flags are `DocumentsDef`'s own: `forseenOrder` −1 a customer order, +1 a purchase order, 0 not an order;
+  `stockUpdate` +1 stock in, −1 out, 0 none (an order, a quote); `stockInOut` 1 out toward the customer, 0 in (a sales
+  return is 0: its goods come in); `salesDoc` 1 a sales document, 0 a purchase one; `updatFJurnal` not 0 when issuing
+  writes the journal; `fixNumerator` 1 when issuing gives the type's own next number (ours stays in `Reference` only).
+- `detail` is set, and `codes` is `[]`, when the codes were not read: no database on this box, no stored password, a
+  refused login, a database without the two tables, a login that may not read them, the 15 s — fixed text, never the
+  driver's. An empty `detail` means `codes` is what the company has. `noDatabase: true` beside it says this box is
+  configured with no database at all (a split install's writer): the other box answers.
+- The two names are the company's own text: one line, at most 60 characters, with control, invisible and
+  direction-changing characters removed; `untrusted`, data to show.
+
+The connector itself decides nothing from it: which document an order becomes is the tenant's choice. digi-mcp reads
+it (`connector_state {documentCodes: true}`) and warns, at plan time, when an outbound mapping's code is not this
+company's order, quote or return.
+
 **`state`'s `link.autoUpgrade`** (v1.0.31, plan 088) is managed auto-update: `link.yaml`'s `autoUpgrade` switch as it
 reads now, and the link's last view from `| `{"source":"server|link|ui|events-daemon|events-link|masofon|masofon-errors","since"?,"maxLines"?,"grep"?}` | The tail of one logautoupgrade.json` — the policies it holds, what decides (and a target a
 later hold brakes), the next window and check — with the last automatic upgrade's outcome, health and rollback read
@@ -905,7 +941,7 @@ afresh from its result ([link.md § Managed auto-update](link.md#managed-auto-up
 hand: never below `DataDir\format-floor` either — it names the oldest release that reads every file format the builds
 on this box wrote (plan 088 D11).
 
-**`state`** writes nothing — no file, no DACL, no database (with `receiptNumber` it only reads two tables): the daemon is asked through its own read-only routes with
+**`state`** writes nothing — no file, no DACL, no database (with `receiptNumber` it only reads two tables, with `documentCodes` two others): the daemon is asked through its own read-only routes with
 the credential in `config.yaml` (an error says so when the daemon runs another one) — and only when the socket at
 `config.yaml`'s address belongs to the service's own process (the TCP table against the service manager's PID);
 otherwise it is not asked, and `daemon.error` says `not asked:` and who holds the port. Every run that sends that

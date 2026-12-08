@@ -102,6 +102,12 @@ When the request has no `documentId` (see [Document fields](#document-fields-dig
 | `QUOATE`               | `40`           | —                  |
 | `RETURN`               | `74`           | —                  |
 
+These are Hashavshevet-6 codes, and what each one **is** differs per company: the importer translates line 4 through
+the company's own `DocumentsDefV6`. A code the company does not map refuses every line; a code it maps to another kind
+of document (a purchase invoice where a quote was meant) imports with no error. `digi-erp-connector-provision state`
+with `{"documentCodes":true}` reads the company's table — each code, the document type it becomes and that type's kind
+flags ([provisioning.md § logs and state](provisioning.md#logs-and-state-plan-086-c4)).
+
 ### Document fields (DIG-1295)
 
 The IMOVEIN header's ERP details belong to the tenant, not the connector: they
@@ -756,7 +762,11 @@ importer's whole file. With the switch on, a NEW order is checked against the
 company database before it gets a number — the document code (translated
 through `DocumentsDefV6`), the account, every item — and what Hashavshevet
 would refuse is a `400 VALIDATION_ERROR` naming the field. Repeats are never
-checked; a database that cannot be read lets the order through.
+checked; a database that cannot be read lets the order through. It checks that
+the document code **exists**, not what kind of document it is: a code that
+maps to another kind passes (`state {"documentCodes":true}` shows the kinds;
+refusing an order for its kind is not built — which document a tenant sends is
+the tenant's decision).
 
 ---
 

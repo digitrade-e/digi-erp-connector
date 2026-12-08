@@ -416,6 +416,12 @@ type fakeDB struct {
 	// userAsked records "database|login" per ImportUser.
 	importUsers map[string]hasavshevet.ImportUser
 	userAsked   []string
+	// documentCodes answers DocumentCodes (codesErr instead when set); codesAsked records the database and how long
+	// the read was given (0: no deadline) per call.
+	documentCodes hasavshevet.DocumentCodes
+	codesErr      error
+	codesAsked    []string
+	codesGiven    []time.Duration
 }
 
 // login is the server's password for a least-privilege login, and whether
@@ -470,6 +476,20 @@ func (c fakeConn) ImportUser(_ context.Context, database, login string) (hasavsh
 		return u, nil
 	}
 	return hasavshevet.ImportUser{Login: login, Result: hasavshevet.ImportUserNotFound}, nil
+}
+func (c fakeConn) DocumentCodes(ctx context.Context, database string) (hasavshevet.DocumentCodes, error) {
+	c.db.mu.Lock()
+	defer c.db.mu.Unlock()
+	c.db.codesAsked = append(c.db.codesAsked, database)
+	var given time.Duration
+	if at, ok := ctx.Deadline(); ok {
+		given = time.Until(at)
+	}
+	c.db.codesGiven = append(c.db.codesGiven, given)
+	if c.db.codesErr != nil {
+		return hasavshevet.DocumentCodes{}, c.db.codesErr
+	}
+	return c.db.documentCodes, nil
 }
 func (c fakeConn) Close() error { return nil }
 func (c fakeConn) EnsureProcedures(context.Context) ([]hasavshevet.ProcedureResult, error) {

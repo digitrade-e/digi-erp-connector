@@ -44,6 +44,9 @@ type StateInput struct {
 	// ImportUser asks this box's company database whether a Masofon run would accept that Hashavshevet LoginName
 	// as a profile's user (state_import_user.go).
 	ImportUser string `json:"importUser,omitempty"`
+	// DocumentCodes (digi-mcp G-291) reads the company's Hashavshevet-6 document codes and the document type each
+	// becomes, in the database this box reads (state_document_codes.go).
+	DocumentCodes bool `json:"documentCodes,omitempty"`
 }
 
 // StateResult is what state answers.
@@ -62,7 +65,9 @@ type StateResult struct {
 	ReceiptImport *StateReceiptImport `json:"receiptImport,omitempty"`
 	// ImportUser is importUser's verdict, looked up in this box's company database: present only when asked.
 	ImportUser *StateImportUser `json:"importUser,omitempty"`
-	Pickup     *StatePickup     `json:"pickup,omitempty"`
+	// DocumentCodes are the company's document codes, read in this box's company database: present only when asked.
+	DocumentCodes *StateDocumentCodes `json:"documentCodes,omitempty"`
+	Pickup        *StatePickup        `json:"pickup,omitempty"`
 	// Counters (plan 087) are every counter the daemon would build from
 	// config.yaml — today's two under their implicit keys while none is
 	// configured — read from their stores, with the index and history
@@ -464,6 +469,9 @@ func State(ctx context.Context, env Env, in StateInput) (*StateResult, error) {
 	}
 	if in.ImportUser != "" {
 		res.ImportUser = checkImportUser(ctx, env, cfg, in.ImportUser)
+	}
+	if in.DocumentCodes {
+		res.DocumentCodes = stateDocumentCodes(ctx, env, cfg)
 	}
 	if cfg != nil && strings.TrimSpace(cfg.SendOrderPickupDir) != "" {
 		res.Pickup = pickupState(cfg.SendOrderPickupDir)
