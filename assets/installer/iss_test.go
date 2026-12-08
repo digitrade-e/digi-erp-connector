@@ -6,6 +6,7 @@ package installer
 import (
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -133,13 +134,13 @@ func TestInstallerShipsTheLink(t *testing.T) {
 		`sc.exe delete {#LinkService}`,
 		`New-EventLog -LogName Application -Source '{#LinkService}'`,
 		`{param:PAIRCODE|}`,
-		`'" pair ' + Code`,
-		`if not ValidPairCode(Code) then`,
+		`'" pair ' + Token`,
+		`if not ValidPairToken(Token) then`,
 		// The preflight: before anything is installed, from a temporary copy; a STOP asks, never aborts silently.
 		`ExtractTemporaryFile('{#LinkExe}');`,
-		`ExpandConstant('{tmp}\{#LinkExe}') + '" preflight > "'`,
+		`ExpandConstant('{tmp}\{#LinkExe}') + '" preflight' + RelayArg + ' > "'`,
 		`if (PairPage = nil) or (CurPageID <> PairPage.ID) then`,
-		`if (PairCode() <> '') and (not ValidPairCode(PairCode())) and (not WizardSilent()) then`,
+		`if (PairToken() <> '') and (not ValidPairToken(PairToken())) and (not WizardSilent()) then`,
 		`'Install anyway?',`,
 	} {
 		if !strings.Contains(src, want) {
@@ -165,6 +166,139 @@ func TestInstallerShipsTheLink(t *testing.T) {
 	// The link starts after the pairing code is stored (CurStepChanged ssPostInstall runs before [Run]).
 	if strings.Index(src, "sc.exe start {#LinkService}") < strings.Index(src, "sc.exe create {#LinkService}") {
 		t.Error("the link service starts before it is created")
+	}
+}
+
+// routineBody is the Pascal function or procedure whose declaration line starts with decl,
+// from that line to its first line that is exactly "end;": the routine's own end, since
+// every inner one is indented.
+func routineBody(t *testing.T, lines []string, decl string) string {
+	t.Helper()
+	for i, l := range lines {
+		if !strings.HasPrefix(l, decl) {
+			continue
+		}
+		for j := i; j < len(lines); j++ {
+			if lines[j] == "end;" {
+				return strings.Join(lines[i:j+1], "\n")
+			}
+		}
+		t.Fatalf("%s… has no closing end; line", decl)
+	}
+	t.Fatalf("%s… is not in the installer", decl)
+	return ""
+}
+
+// Plan 103: a pairing code may name its relay (CODE@<relay host>). Setup checks the token's
+// characters, asks the link whether the host is a relay's (preflight --relay, exit 2 when
+// it is not) and hands the token to pair as it was typed. The page's code runs on every
+// silent fleet upgrade (setup /VERYSILENT, no /PAIRCODE=), so in silent mode it returns
+// before anything can show a dialog or say False, and with no host the preflight command
+// line is the one every upgrade ran before.
+func TestInstallerPairsAtTheRelayTheCodeNames(t *testing.T) {
+	lines := issLines(t)
+	src := strings.Join(lines, "\n")
+	for _, want := range []string{
+		`function PairToken(): String;`,
+		`function ValidPairHostChars(const Host: String): Boolean;`,
+		`Result := (Length(Host) >= 1) and (Length(Host) <= 89);`,
+		`function ValidPairToken(const Token: String): Boolean;`,
+		`Result := ValidPairCode(Copy(Token, 1, P - 1)) and ValidPairHostChars(Copy(Token, P + 1, Length(Token)));`,
+		`if (P > 0) and ValidPairToken(Token) then`,
+		`RelayArg := ' --relay ' + Host;`,
+		`Result := RunPreflight(PairHost(PairToken()));`,
+		`ABCDE-FGHJK@l-name.relay.digitrade-admin.org`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the installer lacks %q", want)
+		}
+	}
+	for _, never := range []string{
+		`'" pair ' + Code`,
+		`'" preflight > "'`,
+		`function PairCode(): String;`,
+	} {
+		if strings.Contains(src, never) {
+			t.Errorf("the installer still has %q", never)
+		}
+	}
+	// The token is checked before it is put on pair's command line.
+	guard, call := strings.Index(src, "if not ValidPairToken(Token) then"), strings.Index(src, `'" pair ' + Token`)
+	if guard < 0 || call < 0 || guard > call {
+		t.Errorf("the token must be checked before the pair call (check at %d, call at %d)", guard, call)
+	}
+
+	// RunPreflight: the log line, then the silent exit, and only then the dialogs and the
+	// one place that keeps the person on the page.
+	preflight := routineBody(t, lines, "function RunPreflight(")
+	at := -1
+	for _, step := range []string{
+		"Log('link preflight: exit '",
+		"if WizardSilent() then",
+		"case ResultCode of",
+		"Result := False;",
+	} {
+		i := strings.Index(preflight, step)
+		if i < 0 {
+			t.Fatalf("RunPreflight lacks %q", step)
+		}
+		if i <= at {
+			t.Errorf("RunPreflight: %q comes too early (at %d, the step before it at %d)", step, i, at)
+		}
+		at = i
+	}
+	silent := strings.Index(preflight, "if WizardSilent() then")
+	if !strings.HasPrefix(preflight[silent:], "if WizardSilent() then\n    Exit;\n") {
+		t.Error("RunPreflight: a silent install must Exit right after the log line")
+	}
+	if box := strings.Index(preflight, "MsgBox("); box >= 0 && box < silent {
+		t.Error("RunPreflight shows a dialog before the silent exit")
+	}
+	// Exit 2 keeps the person on the page only when --relay was asked: with no host it is
+	// the link failing some other way, and they are asked "Install anyway?" as before.
+	if g := strings.Index(preflight, "if (ResultCode = 2) and (Host = '') then"); g < silent || g > strings.Index(preflight, "case ResultCode of") {
+		t.Errorf("RunPreflight: an exit 2 with no host must be re-read between the silent exit and the case (at %d)", g)
+	}
+	// No host, no argument: the command line of every upgrade.
+	empty, named := strings.Index(preflight, "RelayArg := '';"), strings.Index(preflight, "if Host <> '' then")
+	if empty < 0 || named < 0 || empty > named || named > strings.Index(preflight, "RelayArg := ' --relay ' + Host;") {
+		t.Errorf("RunPreflight: RelayArg must start empty and take --relay only for a host (empty at %d, the host check at %d)", empty, named)
+	}
+
+	// NextButtonClick: its one False is the retype message, which a silent install never reaches.
+	next := routineBody(t, lines, "function NextButtonClick(")
+	if n := strings.Count(next, "Result := False;"); n != 1 {
+		t.Errorf("NextButtonClick sets Result to False %d times; want once, behind (not WizardSilent())", n)
+	}
+	if attended := strings.Index(next, "(not WizardSilent()) then"); attended < 0 || attended > strings.Index(next, "Result := False;") {
+		t.Error("NextButtonClick: Result := False must sit behind (not WizardSilent())")
+	}
+}
+
+// What can reach cmd.exe: the one-character literals in the checks are the whole
+// alphabet. The code part is letters, digits and dashes; the relay's name adds the dot;
+// @ only splits the two. Nothing cmd.exe reads as syntax is among them.
+func TestInstallerTokenWhitelist(t *testing.T) {
+	lines := issLines(t)
+	oneChar := regexp.MustCompile(`'(.)'`)
+	for _, c := range []struct{ decl, want string }{
+		{"function ValidPairCode(", "-09AZaz"},
+		{"function ValidPairHostChars(", "-.09AZaz"},
+		{"function ValidPairToken(", "@"},
+		{"function PairHost(", "@"},
+	} {
+		seen := map[string]bool{}
+		for _, m := range oneChar.FindAllStringSubmatch(routineBody(t, lines, c.decl), -1) {
+			seen[m[1]] = true
+		}
+		var got []string
+		for ch := range seen {
+			got = append(got, ch)
+		}
+		sort.Strings(got)
+		if strings.Join(got, "") != c.want {
+			t.Errorf("%s…: the one-character literals are %q; want exactly %q", c.decl, strings.Join(got, ""), c.want)
+		}
 	}
 }
 
