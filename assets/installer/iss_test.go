@@ -6,9 +6,12 @@ package installer
 import (
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/digitrade-e/digi-erp-connector/internal/features"
 )
 
 const issPath = "digi-erp-connector.iss"
@@ -317,5 +320,27 @@ func TestInstallerShipsTheProvisionTool(t *testing.T) {
 	}
 	if !define || !file {
 		t.Errorf("the provision tool is not installed: define %v, [Files] line %v", define, file)
+	}
+}
+
+// Plan 103: the feature name pair_relay is what digi-mcp reads to hand a CODE@host token to a build. A build that
+// lists it must have a setup that does what the name says: the token reaches pair, and the relay it names reaches
+// preflight.
+func TestThePairRelayFeatureIsWhatSetupDoes(t *testing.T) {
+	names := features.Names()
+	if names[len(names)-1] != "pair_relay" { // drop this assertion, not the entry, when a later feature is added
+		t.Errorf("the last feature is %q; want pair_relay", names[len(names)-1])
+	}
+	if !slices.Contains(names, "pair_relay") {
+		return
+	}
+	script, err := os.ReadFile(issPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`'" pair ' + Token`, `'" preflight' + RelayArg + ' > "'`} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("pair_relay is listed, but setup's script lacks %s", want)
+		}
 	}
 }

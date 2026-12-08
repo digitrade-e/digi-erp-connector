@@ -1,8 +1,8 @@
 # The link — `digi-erp-connector-link`
 
 The connector's outbound link to Digitrade's relay (Digitrade plan 083). The server needs **only outbound HTTPS (443)
-to `link.digitrade-admin.org`** (and, after a move, the client's relay name, `l-<label>.relay.digitrade-admin.org`):
-no inbound port, no port forward, no WinRM, no IP allow-list at the client. The
+to `link.digitrade-admin.org`**, or to the client's own relay, `l-<label>.relay.digitrade-admin.org`: after a move, or
+from the first connection when the pairing code names it. No inbound port, no port forward, no WinRM, no IP allow-list at the client. The
 connector's API can then listen on `127.0.0.1` only.
 
 ```
@@ -21,7 +21,7 @@ digi-erp-connector-link ── wss://link.digitrade-admin.org ──► relay �
   `link.yaml`; `HTTPS_PROXY` in the service's environment; the machine's WinHTTP proxy (`netsh winhttp show proxy`);
   WPAD; else direct. A LocalSystem service does not see a user's own Internet settings (an IE / Edge proxy, a PAC file
   by policy), so the preflight names them when they differ, with the fix (`netsh winhttp import proxy source=ie`, or
-  `link.yaml`'s proxy). Only outbound HTTPS (443) to `link.digitrade-admin.org` (and, after a move, the client's relay name) is needed; nothing inbound. It reconnects by itself, with a pause that grows to a minute; it moves to a fresh connection every ~20
+  `link.yaml`'s proxy). Only outbound HTTPS (443) to `link.digitrade-admin.org` (or the client's own relay name, `l-<label>.relay.digitrade-admin.org`: after a move, or from the first connection when the pairing code names it) is needed; nothing inbound. It reconnects by itself, with a pause that grows to a minute; it moves to a fresh connection every ~20
   hours and whenever the relay asks, opening the new one before closing the old. From v1.0.54 Digitrade can move it to
   the relay on the client's own VM (`l-<label>.relay.digitrade-admin.org`, the same port 443) with a signed command
   — [§ Moving to another relay](#moving-to-another-relay-plan-103-v1054).
@@ -147,22 +147,63 @@ commands would expire), and the WebSocket itself. A STOP asks "Install anyway?" 
 a silent install logs it to setup's log. The same check by hand, any time, writing nothing:
 
 ```powershell
-& 'C:\Program Files\digi-erp-connector\digi-erp-connector-link.exe' preflight   # exit 0 ready, 3 warnings, 1 a STOP
+& 'C:\Program Files\digi-erp-connector\digi-erp-connector-link.exe' preflight   # exit 0 ready, 3 warnings, 1 a STOP, 2 wrong arguments
+& 'C:\Program Files\digi-erp-connector\digi-erp-connector-link.exe' preflight --relay l-<label>.relay.digitrade-admin.org
 ```
 
+`--relay <name>` (or `--relay=<name>`) checks that relay instead of the one in `link.yaml`. The name is a relay's own
+name (`link.digitrade-admin.org`, or one label under `relay.digitrade-admin.org`) or `wss://<name>/link`; anything
+else exits 2, with nothing checked and nothing dialled.
+
 Then the code: on setup's "Connect to Digitrade" page, or `setup.exe /VERYSILENT /PAIRCODE=ABCDE-FGHJK` for the
-client's IT. Setup never asks for a SQL password, opens a port, touches the firewall or turns WinRM on.
+client's IT. When the code names the client's own relay (`ABCDE-FGHJK@l-<label>.relay.digitrade-admin.org`, typed on the
+page or given as `/PAIRCODE=`), setup runs the preflight with `--relay` for that name. A name the link refuses
+(preflight exit 2) is refused on the page, before anything is installed, and the person corrects the code or leaves it
+empty. A silent install is never stopped by the preflight, and a silent install whose token is refused (by the page's
+character check or by `pair`) installs the connector unpaired and logs it in setup's log, as a bad code does. Setup's
+page and `/PAIRCODE=` pass only `A-Z a-z 0-9 - . @`. A build before the release that lists the feature `pair_relay`
+ignores `--relay` (it checks the relay in `link.yaml`, else the default) and refuses a token with an `@`.
+
+Setup starts the link service first and runs `pair` after it, so the link is already running when the token is
+stored; it reads the code, and the relay when the token names one, from `link.yaml` on its next pass, within about 15
+seconds. A link that was just refused a code (an old one left in `link.yaml`, or an expired one) waits 10 minutes
+before it reads `link.yaml` again.
+
+Setup never asks for a SQL password, opens a port, touches the firewall or turns WinRM on.
 
 ## Pairing (once)
 
-Digitrade gives a code (`ABCDE-FGHJK`, single use, 30 minutes):
+Digitrade gives a token, in one of two forms, single use (a code lives 5 to 60 minutes: the relay's rule):
 
 ```powershell
-& 'C:\Program Files\digi-erp-connector\digi-erp-connector-link.exe' pair ABCDE-FGHJK
+& 'C:\Program Files\digi-erp-connector\digi-erp-connector-link.exe' pair ABCDE-FGHJK                                      # a bare code
+& 'C:\Program Files\digi-erp-connector\digi-erp-connector-link.exe' pair ABCDE-FGHJK@l-<label>.relay.digitrade-admin.org   # the code and its relay
 ```
 
-It prints a **fingerprint**; read it to Digitrade, who confirm it before anything else happens. `status` shows the
-relay, the box id and whether commands are on; `fingerprint` prints it again.
+`pair` exits 0 when it stored the token, 1 when it refused or failed, 2 for wrong arguments. It prints the relay the
+link will redeem the code at and a **fingerprint**; read the fingerprint to Digitrade, who confirm it before anything
+else happens. `status` shows the relay, the box id and whether commands are on; `fingerprint` prints it again.
+
+The host after the `@` is a relay's own name (the Hub's `link.digitrade-admin.org`, or one label under
+`relay.digitrade-admin.org`), any case. `pairCode` in `link.yaml` is always the bare code; the relay goes only in
+`relay:`, and `pairCode` and `relay:` are written in one save, so the link never reads the code without its relay.
+
+| `link.yaml` before | `pair CODE` | `pair CODE@H` |
+|---|---|---|
+| no file, or no `relay:`, not paired | `pairCode` stored, no `relay:` written: the link dials the default (the Hub) | `relay: wss://H/link` and `pairCode` in one write: the link dials H |
+| `relay: R`, not paired | `pairCode` stored, `relay:` stays R, the link dials R | H is R: as above. H is another relay: `relay:` becomes H, and the output says which relay it replaced |
+| `box:` set (paired, or redeemed and waiting for confirmation) | refused `already_paired`, nothing written | the same refusal; `relay:` is not touched |
+| a key this build does not know | refused `state_unreadable`, nothing written | the same |
+| does not parse | the read error | the same |
+
+The four refusals (`pair` stores nothing, and no text repeats the token):
+
+| code | text |
+|---|---|
+| `bad_pair_code` | that is not a pairing code: ten letters and digits, like ABCDE-FGHJK, or ABCDE-FGHJK@<relay name> exactly as Digitrade sent it; nothing was stored |
+| `pair_relay_refused` | the relay named after the @ is not Digitrade's (link.digitrade-admin.org, or one name under relay.digitrade-admin.org): copy the pairing code exactly as Digitrade sent it; nothing was stored |
+| `already_paired` | this server is already paired as <box>; remove link.yaml's box only on Digitrade's request (a paired server moves to another relay only on Digitrade's signed command) |
+| `state_unreadable` | link.yaml names a key this build does not know: correct or remove that line, then pair again (storing the code would rewrite the file without it); nothing was stored |
 
 ## Plan 086 commands (v1.0.29)
 
@@ -450,7 +491,8 @@ one by them.
 
 ## Moving to another relay (plan 103, v1.0.54)
 
-Every box first connects to the Hub's relay, `wss://link.digitrade-admin.org/link`. Plan 103 gives each client a relay
+A box paired with a bare code first connects to the Hub's relay, `wss://link.digitrade-admin.org/link`; one paired
+with `CODE@<relay>` connects to that relay from the start (feature `pair_relay`). Plan 103 gives each client a relay
 on its own VM, `wss://l-<label>.relay.digitrade-admin.org/link` (its own zone, `relay.digitrade-admin.org`), and moves
 the client's boxes there. It is outbound 443 again, nothing inbound; a firewall that allows only
 `link.digitrade-admin.org` by name must also allow the client's relay name, and the preflight before the move finds out
