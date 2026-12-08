@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,7 +26,7 @@ import (
 
 const usage = `digi-erp-connector-link — the connector's outbound link to Digitrade
 
-  digi-erp-connector-link pair <CODE>   store a pairing code from Digitrade; prints the fingerprint to read back to them
+  digi-erp-connector-link pair <CODE>[@<relay>]   store a pairing code from Digitrade, exactly as they sent it; prints the fingerprint to read back to them
   digi-erp-connector-link fingerprint   print this server's key fingerprint
   digi-erp-connector-link status        print the relay, the box id and whether commands are on
   digi-erp-connector-link shell on [--domain-controller] [--unless-decided]|off|status   the remote shell (plan 094): off unless an administrator here turns it on (setup does on a first install)
@@ -69,9 +71,9 @@ func main() {
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
 		}
-		fp, err := m.Pair(args[1])
+		p, err := m.Pair(args[1])
 		exitOn(err)
-		fmt.Printf("Pairing code stored. Read this fingerprint to Digitrade:\n\n    %s\n\n", fp)
+		fmt.Print(pairMessage(p))
 	case "status":
 		st, err := m.Store().LoadState()
 		exitOn(err)
@@ -228,4 +230,29 @@ func shellCommand(store *link.Store, op string, flags ...string) error {
 		return nil
 	}
 	return fmt.Errorf("shell takes on, off or status, not %q", op)
+}
+
+// pairMessage is what pair prints, and setup shows through an AnsiString: ASCII, the relay by its host, never the code.
+func pairMessage(p link.Paired) string {
+	relay := relayHost(p.Relay)
+	msg := fmt.Sprintf("Pairing code stored. The link redeems it at %s (outbound HTTPS, port 443).\n", relay)
+	if p.Replaced != "" {
+		msg += fmt.Sprintf("link.yaml named %s before; it now names %s.\n", relayHost(p.Replaced), relay)
+	}
+	return msg + fmt.Sprintf("Read this fingerprint to Digitrade:\n\n    %s\n\n", p.Fingerprint)
+}
+
+// relayHost is a relay URL's host for a message, or the URL as it is when it names none (a relay line written by
+// hand). A byte outside printable ASCII is shown as ?.
+func relayHost(relay string) string {
+	host := relay
+	if u, err := url.Parse(relay); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r > 0x7e {
+			return '?'
+		}
+		return r
+	}, host)
 }

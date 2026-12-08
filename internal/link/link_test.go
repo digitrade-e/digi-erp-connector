@@ -330,6 +330,12 @@ func startBox(t *testing.T, r *fakeRelay, st State, team linkproto.Keyring, api 
 	if err := store.SaveState(st); err != nil {
 		t.Fatal(err)
 	}
+	return startBoxOn(t, store, keys, team, api, tune)
+}
+
+// startBoxOn starts a link on a store the test prepared: its link.yaml and its keys.
+func startBoxOn(t *testing.T, store *Store, keys linkproto.BoxKeys, team linkproto.Keyring, api string, tune func(*Config)) *box {
+	t.Helper()
 	b := &box{store: store, keys: keys, runner: &fakeRunner{}, log: &testLog{}, done: make(chan struct{})}
 	cfg := Config{Store: store, Keys: keys, Team: team, Build: "test", Host: "SQLSRV", Domain: "b4l.local", DomainRole: 3,
 		APIAddr: api, Runner: b.runner, InstallDir: t.TempDir(), Log: b.log, PendingRetry: 50 * time.Millisecond,
