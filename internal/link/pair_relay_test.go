@@ -27,14 +27,10 @@ func TestAPairingTokenIsRedeemedAtItsRelayOnly(t *testing.T) {
 	b := startBoxOn(t, m.Store(), keys, kr, "127.0.0.1:1", n.tune(nil))
 
 	var st State
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if st, _ = b.store.LoadState(); st.Box == "groopy-new" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the code was not redeemed at the token's relay within 5 s: link.yaml %+v", st)
-		}
-	}
+	waitFor(t, "the code to be redeemed at the token's relay", func() bool {
+		st, _ = b.store.LoadState()
+		return st.Box == "groopy-new"
+	})
 	if st.PairCode != "" || st.Relay != "wss://"+vmName+"/link" {
 		t.Fatalf("link.yaml after the code was redeemed: %+v", st)
 	}
@@ -80,15 +76,41 @@ func TestACorrectedPairingTokenIsTriedAtTheRelayItNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	var st State
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if st, _ = b.store.LoadState(); st.Box == "groopy-new" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the corrected token was not tried at its relay within 2 s: link.yaml %+v", st)
-		}
-	}
+	waitFor(t, "the corrected token to be redeemed at its relay", func() bool {
+		st, _ = b.store.LoadState()
+		return st.Box == "groopy-new"
+	})
 	if st.Relay != "wss://"+vmName+"/link" || hub.hellos.Load() != 1 || vm.hellos.Load() != 1 {
 		t.Fatalf("link.yaml %+v; %d Hellos at the Hub's relay, %d at the token's: want one each", st, hub.hellos.Load(), vm.hellos.Load())
+	}
+}
+
+// A link.yaml with no relay line and one that names the default are the same relay. The same code typed again with
+// the Hub's name changes the file and nothing the link would try: it does not wake, and the Hub's relay is not shown
+// a code it has just refused.
+func TestTheSameCodeWithTheDefaultRelaysNameIsNotTriedAgain(t *testing.T) {
+	n := newMoveNet(t)
+	hub := n.relay(t, hubName)
+	m := testMachine(t)
+	if _, err := m.Pair("ABCDE-FGHJK"); err != nil { // no relay line: the default, which made no such code
+		t.Fatal(err)
+	}
+	keys, err := m.Keys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, kr := team(t, 1)
+	b := startBoxOn(t, m.Store(), keys, kr, "127.0.0.1:1", n.tune(pairPoll))
+	waitFor(t, "the Hub's relay to refuse the code", func() bool { return hub.hellos.Load() == 1 })
+
+	if _, err := m.Pair("ABCDE-FGHJK@" + hubName); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := b.store.LoadState(); st.Relay != DefaultRelay || st.PairCode != "ABCDE-FGHJK" {
+		t.Fatalf("pair did not write the default relay's line: link.yaml %+v", st)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := hub.hellos.Load(); got != 1 || b.log.has("link.yaml changed while the link waited") {
+		t.Fatalf("the same code at the same relay was tried again: %d Hellos at the Hub's relay", got)
 	}
 }

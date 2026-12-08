@@ -316,12 +316,16 @@ func (l *Link) Run(ctx context.Context) error {
 }
 
 // waitToRetry sleeps wait before the next dial. A box not paired yet stops waiting once link.yaml's pairing code or
-// relay differ from st's: a person ran pair again (plan 103 B3.6). st is what the link tried last, so the file as it
-// was wakes nothing, however often it is written again: the relay gets one Hello per refused code per wait. A file
-// that cannot be read, or that holds no code to try (one caught half-written), is looked at again in PairPoll.
+// relay differ from st's: a person ran pair again (plan 103 B3.6). It stops for a box id put into link.yaml too. The
+// relay is compared as the link dials it: no relay line and a line that names the default are one relay. st is what
+// the link tried last, so the file as it was wakes nothing, however often it is written again: the relay gets one
+// Hello per refused code per wait. A file that cannot be read, or that holds no code to try (one caught half-written),
+// is looked at again in PairPoll.
 func (l *Link) waitToRetry(ctx context.Context, st State, wait time.Duration) {
-	if st.Box != "" || wait <= l.cfg.PairPoll {
-		sleep(ctx, wait) // a paired box's refusal is not pair's to change; a wait this short ends before the first look
+	// A paired box's refusal is not pair's to change; a wait this short ends before the first look; and a Link that
+	// New did not build has no PairPoll, which a ticker would panic on.
+	if st.Box != "" || l.cfg.PairPoll <= 0 || wait <= l.cfg.PairPoll {
+		sleep(ctx, wait)
 		return
 	}
 	end := time.NewTimer(wait)
@@ -339,7 +343,7 @@ func (l *Link) waitToRetry(ctx context.Context, st State, wait time.Duration) {
 			if err != nil {
 				continue
 			}
-			if now.Box != "" || now.PairCode != "" && (now.PairCode != st.PairCode || now.Relay != st.Relay) {
+			if now.Box != "" || (now.PairCode != "" && (now.PairCode != st.PairCode || now.RelayURL() != st.RelayURL())) {
 				l.cfg.Log.Info("link: link.yaml changed while the link waited; trying again now")
 				return
 			}

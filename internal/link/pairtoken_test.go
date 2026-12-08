@@ -99,3 +99,30 @@ func TestRelayNamesAreOneRule(t *testing.T) {
 		t.Errorf("DefaultRelay = %q", DefaultRelay)
 	}
 }
+
+// RelayHost is what pair and the preflight print of link.yaml's relay line, so into setup's log: the host, never a
+// password. A line written by hand with no scheme does not parse as a URL; what stands before its last @ goes too.
+func TestRelayHostNeverShowsCredentials(t *testing.T) {
+	for in, want := range map[string]string{
+		"wss://l-groopy.relay.digitrade-admin.org/link": "l-groopy.relay.digitrade-admin.org",
+		"wss://user:s3cret@relay.example/link":          "relay.example",
+		"wss://user:s3@cret@relay.example:8443/link":    "relay.example:8443",
+		"ws://127.0.0.1:41234/link":                     "127.0.0.1:41234",
+		"user:s3cret@relay.example/link":                "relay.example/link",
+		"user:s3@cret@relay.example:8443/link":          "relay.example:8443/link",
+		"s3cret@relay.example":                          "relay.example",
+		"relay.example/link":                            "relay.example/link",
+		"l-groopy.relay.digitrade-admin.org":            "l-groopy.relay.digitrade-admin.org",
+		"wss://relay.example/link\x00\u05d0":            "wss://relay.example/link??", // a control byte: not a URL, the line as it is
+		"rel\u05d0y.example":                            "rel?y.example",
+		"":                                              "",
+	} {
+		got := RelayHost(in)
+		if got != want {
+			t.Errorf("RelayHost(%q) = %q, want %q", in, got, want)
+		}
+		if strings.Contains(got, "s3") || strings.Contains(got, "user") {
+			t.Errorf("RelayHost(%q) = %q shows the line's credentials", in, got)
+		}
+	}
+}

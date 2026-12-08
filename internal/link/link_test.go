@@ -742,10 +742,8 @@ func TestACorrectedPairingCodeIsTriedWithoutWaitingOutTheRefusal(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	// a wake on a file that does not parse logs its error, and one on a file with no code logs "not paired"
-	if got := r.hellos.Load(); got != 1 || b.log.has("ERROR link.yaml") || b.log.has("not paired") {
-		t.Fatalf("link.yaml held nothing new to try, and the link stopped waiting: %d Hellos, an unreadable file logged %v, "+
-			"no code logged %v", got, b.log.has("ERROR link.yaml"), b.log.has("not paired"))
+	if got, woke := r.hellos.Load(), b.log.has("link.yaml changed while the link waited"); got != 1 || woke {
+		t.Fatalf("link.yaml held nothing new to try, and the link stopped waiting: %d Hellos, its own line logged: %v", got, woke)
 	}
 
 	r.mu.Lock()
@@ -754,14 +752,7 @@ func TestACorrectedPairingCodeIsTriedWithoutWaitingOutTheRefusal(t *testing.T) {
 	if err := b.store.SaveState(State{Relay: refused.Relay, PairCode: "ABCDE-FGHJK"}); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if st, _ := b.store.LoadState(); st.Box == "bfl-read" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the corrected code was not tried within 2 s: %d Hellos", r.hellos.Load())
-		}
-	}
+	waitFor(t, "the corrected code to be redeemed", func() bool { st, _ := b.store.LoadState(); return st.Box == "bfl-read" })
 	if got := r.hellos.Load(); got != 2 {
 		t.Fatalf("%d Hellos, want two: the refused code's and the corrected one's", got)
 	}
@@ -789,14 +780,10 @@ func TestAPairingCodeStoredWhileTheOldOneIsOnItsWayIsNotMissed(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(hold) // the relay now reads the Hello, which carries the old code, and refuses it
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if st, _ := b.store.LoadState(); st.Box == "bfl-read" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("a code stored during the refused dial was not tried within 2 s: %d Hellos", r.hellos.Load())
-		}
-	}
+	waitFor(t, "the code stored during the refused dial to be redeemed", func() bool {
+		st, _ := b.store.LoadState()
+		return st.Box == "bfl-read"
+	})
 	if got := r.hellos.Load(); got != 2 {
 		t.Fatalf("%d Hellos, want two: the old code's and the new one's", got)
 	}
@@ -841,6 +828,47 @@ func TestABoxIdPutIntoLinkYamlEndsTheWaitToo(t *testing.T) {
 	waitFor(t, "the link to dial as the box", func() bool { return b.log.has(`"box_unknown"`) })
 	if got := r.hellos.Load(); got != 2 {
 		t.Fatalf("%d Hellos, want two: the refused code's and the box's", got)
+	}
+}
+
+// With nothing new in link.yaml the wait is waited out: the link looks at the file every PairPoll and goes on
+// waiting until the wait's own timer ends it.
+func TestWaitToRetryWaitsTheWholeWaitWhenNothingChanges(t *testing.T) {
+	store := &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}
+	st := State{PairCode: "X"}
+	if err := store.SaveState(st); err != nil {
+		t.Fatal(err)
+	}
+	log := &testLog{}
+	l := New(Config{Store: store, Log: log, PairPoll: 20 * time.Millisecond})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	l.waitToRetry(ctx, st, 100*time.Millisecond)
+	if took := time.Since(start); took < 100*time.Millisecond || ctx.Err() != nil {
+		t.Fatalf("a 100 ms wait with link.yaml unchanged took %s (the 10 s limit: %v)", took, ctx.Err())
+	}
+	if log.has("link.yaml changed while the link waited") {
+		t.Fatal("the link says link.yaml changed, and it did not")
+	}
+}
+
+// New gives a link the 15 s look; a zero or a negative PairPoll never reaches the ticker.
+func TestNewDefaultsPairPollTo15Seconds(t *testing.T) {
+	for _, given := range []time.Duration{0, -time.Second} {
+		if got := New(Config{PairPoll: given}).cfg.PairPoll; got != 15*time.Second {
+			t.Errorf("New with PairPoll %s gives %s, want 15 s", given, got)
+		}
+	}
+}
+
+// A Link that New did not build has no PairPoll. Its wait is the plain sleep: a ticker of zero panics.
+func TestWaitToRetryWithoutAPairPollIsThePlainSleep(t *testing.T) {
+	l := &Link{cfg: Config{Store: &Store{Dir: t.TempDir(), Secrets: &memSecrets{}}, Log: &testLog{}}}
+	start := time.Now()
+	l.waitToRetry(context.Background(), State{PairCode: "X"}, 50*time.Millisecond)
+	if took := time.Since(start); took < 50*time.Millisecond {
+		t.Fatalf("a 50 ms wait took %s", took)
 	}
 }
 

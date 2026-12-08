@@ -344,3 +344,147 @@ func TestThePairRelayFeatureIsWhatSetupDoes(t *testing.T) {
 		}
 	}
 }
+
+// firstStatement is the first statement of a routine's body: the first line after its own begin (the one at the
+// start of a line) that is neither empty nor a comment.
+func firstStatement(body string) string {
+	lines := strings.Split(body, "\n")
+	for i, l := range lines {
+		if l != "begin" {
+			continue
+		}
+		for _, s := range lines[i+1:] {
+			if s = strings.TrimSpace(s); s != "" && !strings.HasPrefix(s, "//") {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// withoutLineIn is lines without the first line that equals drop after the line that starts with decl.
+func withoutLineIn(t *testing.T, lines []string, decl, drop string) []string {
+	t.Helper()
+	from := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, decl) })
+	if from < 0 {
+		t.Fatalf("%s… is not in the installer", decl)
+	}
+	at := slices.Index(lines[from:], drop)
+	if at < 0 {
+		t.Fatalf("%s… has no line %q", decl, drop)
+	}
+	return slices.Delete(slices.Clone(lines), from+at, from+at+1)
+}
+
+// The pairing page's code runs on every silent fleet upgrade (setup /VERYSILENT, no /PAIRCODE=), and a Pascal function
+// that leaves without setting Result returns False: the page says "stay", and the upgrade stops. RunPreflight leaves
+// early in silent mode and NextButtonClick on every other page, so both say True before anything else.
+func TestInstallerPageRoutinesSayTrueFirst(t *testing.T) {
+	lines := issLines(t)
+	for _, decl := range []string{"function RunPreflight(", "function NextButtonClick("} {
+		if got := firstStatement(routineBody(t, lines, decl)); got != "Result := True;" {
+			t.Errorf("%s…: the first statement is %q; want Result := True; (without it every silent upgrade stops)", decl, got)
+			continue
+		}
+		// The pin itself: the script without that line does not pass.
+		without := withoutLineIn(t, lines, decl, "  Result := True;")
+		if got := firstStatement(routineBody(t, without, decl)); got == "Result := True;" {
+			t.Errorf("%s…: with its Result := True; line deleted the first statement still reads %q: the pin sees nothing", decl, got)
+		}
+	}
+}
+
+var (
+	logCall       = regexp.MustCompile(`(?i)\blog\s*\(`)
+	pascalLiteral = regexp.MustCompile(`'[^']*'`)
+	// The token's names in the script: the variable, the function, the page's field. \b keeps StopToken or a word
+	// inside a longer name out.
+	pairCodeName = regexp.MustCompile(`(?i)\b(token|pairtoken|pairpage\s*\.\s*values)\b`)
+)
+
+// logCalls is every Log( call in the script's Pascal, whole: from Log to its closing parenthesis, over as many lines
+// as it takes. Comment lines are skipped, and a parenthesis inside a string literal is not one.
+func logCalls(lines []string) []string {
+	var code []string
+	inCode := false
+	for _, l := range lines {
+		if m := sectionHeader.FindStringSubmatch(l); m != nil {
+			inCode = m[1] == "Code"
+			continue
+		}
+		if inCode && !strings.HasPrefix(strings.TrimSpace(l), "//") {
+			code = append(code, l)
+		}
+	}
+	src := strings.Join(code, "\n")
+	var calls []string
+	for _, at := range logCall.FindAllStringIndex(src, -1) {
+		i, depth, literal := at[1], 1, false
+		for ; i < len(src) && depth > 0; i++ {
+			switch c := src[i]; {
+			case c == '\'': // a doubled quote inside a literal toggles twice: still inside
+				literal = !literal
+			case literal:
+			case c == '(':
+				depth++
+			case c == ')':
+				depth--
+			}
+		}
+		calls = append(calls, src[at[0]:i])
+	}
+	return calls
+}
+
+// logsThePairingCode says whether a Log( call names the pairing token: by one of its names outside the call's string
+// literals (a message may say "token"), or as the /PAIRCODE= parameter itself, which is read through a literal.
+func logsThePairingCode(call string) bool {
+	return pairCodeName.MatchString(pascalLiteral.ReplaceAllString(call, "''")) ||
+		strings.Contains(strings.ToUpper(call), "{PARAM:PAIRCODE")
+}
+
+// The pairing code is never logged. Setup's log stays on the client's server and is sent along when something goes
+// wrong, and a code is all it takes to pair a server. Setup logs the relay's name (after the character check) and
+// the link's own output, which never repeats the code.
+func TestInstallerNeverLogsThePairingCode(t *testing.T) {
+	lines := issLines(t)
+	calls := logCalls(lines)
+	for _, want := range []string{"Log('link preflight: exit '", "Log('link pair: exit '", "Log('link pair: the pairing code has"} {
+		if !slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, want) }) {
+			t.Fatalf("the search for Log( calls did not find %s…: it found %d calls", want, len(calls))
+		}
+	}
+	// caught is the Log( calls of the script, with more lines added at its end, that name the code.
+	caught := func(more ...string) (calls []string) {
+		for _, c := range logCalls(append(slices.Clone(lines), more...)) {
+			if logsThePairingCode(c) {
+				calls = append(calls, c)
+			}
+		}
+		return calls
+	}
+	if calls := caught(); len(calls) != 0 {
+		t.Fatalf("setup logs the pairing code:\n%s", strings.Join(calls, "\n"))
+	}
+
+	// The pin itself: a planted line of each kind is caught, and a message that only says the word is not.
+	for _, planted := range []string{
+		"  Log('link pair: ' + Token);",
+		"  Log('link pair: (' + PairToken() + ')');",
+		"  log('link pair: it''s ' +\n    PairPage.Values[0]);",
+		"  Log(ExpandConstant('{param:PAIRCODE|}'));",
+	} {
+		if len(caught(strings.Split(planted, "\n")...)) != 1 {
+			t.Errorf("a planted line that logs the pairing code is not caught:\n%s", planted)
+		}
+	}
+	for _, harmless := range []string{
+		"  Log('link pair: the token (it''s single use) was not stored; PairPage.Values was empty');",
+		"  Log('link preflight: ' + Host + IntToStr(StopToken));",
+		"  // Log('link pair: ' + Token);",
+	} {
+		if len(caught(harmless)) != 0 {
+			t.Errorf("a line that does not log the pairing code is caught:\n%s", harmless)
+		}
+	}
+}

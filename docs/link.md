@@ -161,12 +161,14 @@ page or given as `/PAIRCODE=`), setup runs the preflight with `--relay` for that
 (preflight exit 2) is refused on the page, before anything is installed, and the person corrects the code or leaves it
 empty. A silent install is never stopped by the preflight, and a silent install whose token is refused (by the page's
 character check or by `pair`) installs the connector unpaired and logs it in setup's log, as a bad code does. Setup's
-page and `/PAIRCODE=` pass only `A-Z a-z 0-9 - . @`. A build before the release that lists the feature `pair_relay`
-ignores `--relay` (it checks the relay in `link.yaml`, else the default) and refuses a token with an `@`.
+page and `/PAIRCODE=` pass only `A-Z a-z 0-9 - . @`. So the page refuses a space inside the code (`ABCDE FGHJK`), which
+`pair` itself accepts (as one argument, in quotes): type the dash, or the ten characters together. Spaces round the
+whole token are dropped. A build before the release that lists the feature `pair_relay` ignores `--relay` (it checks
+the relay in `link.yaml`, else the default) and refuses a token with an `@`.
 
 Setup starts the link service first and runs `pair` after it, so the link is already running when the token is
 stored; it reads the code, and the relay when the token names one, from `link.yaml` within about 15 seconds. So does a
-link the relay has just refused an old code (one left in `link.yaml` by an earlier run): it does not wait out the
+link whose old code the relay has just refused (one left in `link.yaml` by an earlier run): it does not wait out the
 refusal's 10 minutes (§ Pairing).
 
 Setup never asks for a SQL password, opens a port, touches the firewall or turns WinRM on.
@@ -297,6 +299,10 @@ kept). A lost ticket (its runner ended without a result) loses its setup and run
 `upgrade-result`, and keeps its job and logs. Each step is also in the Event Log (Application, source
 `digi-erp-connector-link`). `link-status` and `state` show the relay URL without a user or password, and an error's
 URL loses its whole userinfo, an unescaped `@` in a password included.
+
+**Rolling a fleet upgrade:** a silent setup run with no `/PAIRCODE=` (the runner's command line above is one) runs no
+`pair`, passes no `--relay` to `preflight` and leaves `link.yaml` alone, so a paired box comes back as the box it was,
+at the relay it was at.
 
 A release from v1.0.29 on lists its setup in `SHA256SUMS` (release-windows.yml); v1.0.29 is the last version that must
 be installed by hand on a v1.0.28 box.
@@ -499,7 +505,8 @@ one by them.
 
 ## Moving to another relay (plan 103, v1.0.54)
 
-A box paired with a bare code first connects to the Hub's relay, `wss://link.digitrade-admin.org/link`; one paired
+A box paired with a bare code first connects to the relay `link.yaml` names, and to the Hub's,
+`wss://link.digitrade-admin.org/link`, when it names none: a bare code keeps the `relay:` line as it is. One paired
 with `CODE@<relay>` connects to that relay from the start (feature `pair_relay`). Plan 103 gives each client a relay
 on its own VM, `wss://l-<label>.relay.digitrade-admin.org/link` (its own zone, `relay.digitrade-admin.org`), and moves
 the client's boxes there. It is outbound 443 again, nothing inbound; a firewall that allows only

@@ -47,13 +47,15 @@ func RelayArg(v string) (string, error) {
 	return RelayOfHost(v)
 }
 
-// RelayHost is a relay URL's host for a message, never its credentials; the line as it is when it names no host (a
-// relay line written by hand). A byte outside printable ASCII is shown as ?: setup shows these messages through an
-// AnsiString.
+// RelayHost is a relay URL's host for a message, never its credentials. A line that names no host (a relay line
+// written by hand, with no scheme) is shown as it is from after its last @: what stands before one may be a password.
+// A byte outside printable ASCII is shown as ?: setup shows these messages through an AnsiString.
 func RelayHost(relay string) string {
 	host := withoutCredentials(relay)
 	if u, err := url.Parse(host); err == nil && u.Host != "" {
 		host = u.Host
+	} else if i := strings.LastIndex(host, "@"); i >= 0 {
+		host = host[i+1:]
 	}
 	return strings.Map(func(r rune) rune {
 		if r < 0x20 || r > 0x7e {
