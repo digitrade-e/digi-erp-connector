@@ -75,9 +75,10 @@ Filename: "{cmd}"; Parameters: "/C powershell.exe -NoProfile -NonInteractive -Co
 ; Pairing (a code from Digitrade, alone or with @ and its relay's name, typed on the page below
 ; or passed as /PAIRCODE=...) runs in CurStepChanged(ssPostInstall). Setup calls that after
 ; these [Run] entries, so the link started below is already running when the code is stored:
-; it reads the code, and the relay when the code names one, from link.yaml on its next pass,
-; within about 15 s. A link that has just been refused an old code, one left in link.yaml by
-; an earlier run, waits 10 minutes before it reads the new one.
+; it reads the code, and the relay when the code names one, from link.yaml within about 15 s.
+; So does a link that has just been refused an old code, one left in link.yaml by an earlier
+; run: while it waits out the refusal it looks at link.yaml every 15 s, and it tries a code
+; or a relay it has not tried yet at once.
 Filename: "{cmd}"; Parameters: "/C sc.exe start {#LinkService} >nul 2>&1 & exit /b 0"; Flags: runhidden
 
 ; No [UninstallRun]: stopping, waiting for STOPPED and deleting the service are

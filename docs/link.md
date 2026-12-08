@@ -165,9 +165,9 @@ page and `/PAIRCODE=` pass only `A-Z a-z 0-9 - . @`. A build before the release 
 ignores `--relay` (it checks the relay in `link.yaml`, else the default) and refuses a token with an `@`.
 
 Setup starts the link service first and runs `pair` after it, so the link is already running when the token is
-stored; it reads the code, and the relay when the token names one, from `link.yaml` on its next pass, within about 15
-seconds. A link that was just refused a code (an old one left in `link.yaml`, or an expired one) waits 10 minutes
-before it reads `link.yaml` again.
+stored; it reads the code, and the relay when the token names one, from `link.yaml` within about 15 seconds. So does a
+link the relay has just refused an old code (one left in `link.yaml` by an earlier run): it does not wait out the
+refusal's 10 minutes (§ Pairing).
 
 Setup never asks for a SQL password, opens a port, touches the firewall or turns WinRM on.
 
@@ -187,6 +187,14 @@ else happens. `status` shows the relay, the box id and whether commands are on; 
 The host after the `@` is a relay's own name (the Hub's `link.digitrade-admin.org`, or one label under
 `relay.digitrade-admin.org`), any case. `pairCode` in `link.yaml` is always the bare code; the relay goes only in
 `relay:`, and `pairCode` and `relay:` are written in one save, so the link never reads the code without its relay.
+
+**After a refused code.** A relay refuses a code that is expired, used or mistyped (`link.log`: `the relay refused
+this box: "pair_code_expired"`), and the link then asks it again only every 10 minutes. Get a new token and run `pair`
+again: no service restart is needed. While a link that is not paired yet waits, it looks at `link.yaml` every 15
+seconds, and it tries a code or a relay it has not tried yet at once, at the relay `link.yaml` names now. A `link.yaml`
+that still holds what was refused, however often it is saved, changes nothing: the relay gets one try per refused
+code per 10 minutes. A build before the release that lists `pair_relay` reads the new code only after those 10
+minutes; there, restart the `digi-erp-connector-link` service after `pair`.
 
 | `link.yaml` before | `pair CODE` | `pair CODE@H` |
 |---|---|---|
