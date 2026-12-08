@@ -26,6 +26,11 @@ predecessor `erp-connector`. See [.claude/docs/01-project-origin.md](.claude/doc
   IMOVEIN files plus the importer run, serialised through a single worker
 - **Image folders** — files served from an operator-configured allow-list, hardened
   against traversal
+- **Diagnostics over the link** — `provision state` reads the box (services, queue,
+  counters, folders, TLS) and, when asked, the company database: one order's or
+  receipt's import, a Masofon profile's user, and the company's document codes
+  (`{"documentCodes":true}`: what each Hashavshevet-6 code an order can carry
+  becomes in this company, so a quote is not sent as a purchase invoice)
 - **Legacy compatibility** *(off by default)* — reproduces the old Node connector's
   JWT exchange and endpoints so a backend can be migrated without downtime
 

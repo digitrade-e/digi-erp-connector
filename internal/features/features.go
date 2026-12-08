@@ -83,6 +83,10 @@ var List = []Feature{
 	// Review of #44: state's createdFolders — each folder a kept change set created, read again (there, the same
 	// folder by its recorded file ID, who besides the administrators can write to it) — for digi-mcp's verify.
 	{Name: "created_folders_state", Other: "state's createdFolders: each folder a kept change set created, read again"},
+	// digi-mcp G-291: state {"documentCodes": true} reads the company's Hashavshevet-6 document codes and the
+	// document type each becomes (internal/provision state_document_codes.go) — what an order's documentId, or the
+	// connector's own 30 / 32 / 40 / 74, would create in this company.
+	{Name: "document_codes", Inputs: []string{"state.documentCodes"}},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.

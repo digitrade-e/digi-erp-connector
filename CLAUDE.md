@@ -196,7 +196,19 @@ still waits, is refused retryable with nothing written (`ErrImportWaiting`; docs
 another BAT's) and `masofon-errors` (`DataImpExpLogs\WizImportError*.log`, other profiles' lines dropped), regular files
 only, tail-read, redacted like the connector's logs; `state` `imports` (counts by outcome, recent not imported,
 `orderNumber` → the whole check). There is deliberately no command that reads a path the caller names: the
-connector runs as LocalSystem. **`masofon-profile`** (`provision/masofon_profile_cmd.go`, `hasavshevet/masofon_profile.go`,
+connector runs as LocalSystem. **`state` `documentCodes`** (feature `document_codes`, digi-mcp G-291;
+`provision/state_document_codes.go`, `hasavshevet/document_codes.go`; `docs/provisioning.md` § logs and state):
+`{"documentCodes": true}` reads the company's Hashavshevet-6 codes and the document type each becomes — ONE fixed
+SELECT (`DocumentsDefV6 LEFT JOIN DocumentsDef ON DocumentID = v.ID`, and `DocumentsDef` again on
+`v.AgentDocComrade` where that is above 0), at most 500 rows (`truncated` past it), 15 s,
+the box's own login (`companyDB`), configuration only. Each code answers `agentDocComrade` as the importer reads it
+(MLAYIN `ConvertDocumentId`): above 0 the type an import that issues creates instead of `id`, with that type as
+`comrade`; −1 not importable; anything else 0. The row's fields and the select list are held to the same count by
+`scanDest` (20 columns): add a column in both. The input is a switch: never let it carry a table, a column or
+a filter (there is deliberately no command that runs a caller's SQL either). The two names are the company's free
+text: `documentName` strips control / format characters and clips to 60; a failed read is a fixed `detail` by SQL
+error class, never the driver's text. The connector decides nothing from it (the kind of document is a tenant
+decision; the pre-check still asks only whether the code exists). **`masofon-profile`** (`provision/masofon_profile_cmd.go`, `hasavshevet/masofon_profile.go`,
 `import_user.go`; `docs/provisioning.md` § masofon-profile) is the only writer of `masofon.ini` and a BAT: paths from the
 registry's `Project` and `sendOrderDir`, never the caller's; the profile's user is a `LoginName` checked first
 (`state importUser`); `--check`'s `iniSha256` compare-and-set; refused while `Masofon2.exe` runs; pre-image
@@ -262,7 +274,7 @@ a moving policy carries signed `rollbacks`, and `upgrade`'s spec (`linkproto.Upg
 | command | where | hard rules |
 |---|---|---|
 | `logs` | provision/logs.go | read-only; files in DataDir only, by handle (`dataacl.OpenRead`: no reparse point, no hard link, final path under DataDir); every line redacted on the box before it is measured (D1: answers are signed, not sealed); ≤ 900 KiB |
-| `state` | provision/state.go | writes nothing (no file, no DACL, no DB); the daemon only through its read-only routes; no secret, not even set/missing; a receipt's request never read out; since v1.0.30 also `counters` and `folders` (plan 087) |
+| `state` | provision/state.go | writes nothing (no file, no DACL, no DB); the daemon only through its read-only routes; no secret, not even set/missing; a receipt's request never read out; since v1.0.30 also `counters` and `folders` (plan 087); `receiptNumber`, `importUser` and `documentCodes` read the company database with the box's own login, each a fixed bounded read — no caller's SQL, no driver text in the answer |
 | `counters`, `counters-check`, `documents`, `documents-check` | provision/counters_cmd.go, documents_cmd.go; link/commands_087.go | plan 087: the only writers of counters and typed folders; signed, not sealed (no secret); config.yaml pre-image, idle check, restart + proof; a counter store never in a pre-image |
 | `link-status` | link/linkstatus.go | proxy by host only; URL credentials dropped from errors |
 | `relay-move` (plan 103, v1.0.54) | link/commands_relay.go, link.go `serve` | target only `wss://link.digitrade-admin.org/link` (the Hub) or one label under `.relay.digitrade-admin.org` (a client's VM relay, `l-<label>.relay.digitrade-admin.org`; `moveTarget`), checked before any dial; own mutex, `TryLock` only (a second move answers `move_running` at once: never hold the other command slot), its own `upgrade_running` check (self-commands skip `checkUpgrade`), `already_there` only when the live connection AND link.yaml name the target; preflight against the target; the request goes to `Link.moveReqs`, taken by whichever serve loop runs (never a connection's queue: a rotation or GOAWAY meanwhile would strand it); the serve loop dials, waits for `live?` `current:true` (≤ 10 s), claims, saves only `relay:` (link.yaml read again, unknown keys never rewritten), waits 3 s, then GOAWAY + drain the old session; any failure closes the new connection, restores `status` and `session.json`, and is never re-queued; the command's 90 s timeout and the save are exclusive (`moveReq.claim`): a late success never saves; `connect(…, serving)` makes Run's connection `current()` before it takes a stream or says connected (else a relay-move right after a reconnect answered `not_connected`), and a move's next becomes current only once the move is done |

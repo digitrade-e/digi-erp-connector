@@ -52,7 +52,7 @@ const Usage = `usage:
   digi-erp-connector-provision masofon-profile [--check] --spec - write a Masofon import profile (masofon.ini lines + BAT beside has.exe) for the connector's order file; the user is checked first
   digi-erp-connector-provision verify [--spec -]        check the running connector (stdin: optional expectations)
   digi-erp-connector-provision restore <changeSet> [--assume-idle] [--accept-unreadable=N]
-  digi-erp-connector-provision state [--spec -]         read the box's state: services, order queue, counters, indexes, TLS, link.yaml, disk (read-only; stdin {} or empty; {"importUser":"<login>"} checks a Hashavshevet user)
+  digi-erp-connector-provision state [--spec -]         read the box's state: services, order queue, counters, indexes, TLS, link.yaml, disk (read-only; stdin {} or empty; {"importUser":"<login>"} checks a Hashavshevet user; {"documentCodes":true} reads the company's document codes)
   digi-erp-connector-provision logs --spec -            read a log's tail, redacted (stdin: {"source":"server|link|ui|events-daemon|events-link",...})
   digi-erp-connector-provision version
 Secrets travel on stdin only. The output is one JSON object; exit 0 ok, 1 refused, 2 usage.`

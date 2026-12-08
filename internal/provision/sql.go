@@ -105,6 +105,11 @@ func (s sqlDatabase) ImportUser(ctx context.Context, database, login string) (ha
 	return hasavshevet.CheckImportUser(ctx, hasavshevet.SQLImportUsers(s.conn, database), login)
 }
 
+// DocumentCodes reads database with this login; database must have passed hasavshevet.IsSafeDBName.
+func (s sqlDatabase) DocumentCodes(ctx context.Context, database string) (hasavshevet.DocumentCodes, error) {
+	return hasavshevet.ReadDocumentCodes(ctx, hasavshevet.SQLDocumentCodes(s.conn, database))
+}
+
 func (s sqlDatabase) EnsureProcedures(ctx context.Context) ([]hasavshevet.ProcedureResult, error) {
 	return hasavshevet.EnsureProcedures(ctx, s.conn)
 }
