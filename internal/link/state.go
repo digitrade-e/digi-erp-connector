@@ -23,7 +23,7 @@ import (
 )
 
 // DefaultRelay is the relay's /link URL (plan 083 D6).
-const DefaultRelay = "wss://link.digitrade-admin.org/link"
+const DefaultRelay = "wss://" + HubRelayHost + "/link"
 
 // State is link.yaml in the data directory: what the client's IT may read and
 // change. Admin is their off switch for the command path (plan 083 §3.2); the
