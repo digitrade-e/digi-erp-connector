@@ -73,8 +73,11 @@ Filename: "{cmd}"; Parameters: "/C sc.exe failure {#LinkService} reset= 86400 ac
 Filename: "{cmd}"; Parameters: "/C sc.exe failureflag {#LinkService} 1 >nul 2>&1 & exit /b 0"; Flags: runhidden
 Filename: "{cmd}"; Parameters: "/C powershell.exe -NoProfile -NonInteractive -Command ""if (-not [Diagnostics.EventLog]::SourceExists('{#LinkService}')) {{ New-EventLog -LogName Application -Source '{#LinkService}' }"" >nul 2>&1 & exit /b 0"; Flags: runhidden
 ; Pairing (a code from Digitrade, alone or with @ and its relay's name, typed on the page below
-; or passed as /PAIRCODE=...) runs in CurStepChanged(ssPostInstall), while the link is stopped
-; (PrepareToInstall). Started here, the link reads the code, and the relay when the code names one.
+; or passed as /PAIRCODE=...) runs in CurStepChanged(ssPostInstall). Setup calls that after
+; these [Run] entries, so the link started below is already running when the code is stored:
+; it reads the code, and the relay when the code names one, from link.yaml on its next pass,
+; within about 15 s. A link that has just been refused an old code, one left in link.yaml by
+; an earlier run, waits 10 minutes before it reads the new one.
 Filename: "{cmd}"; Parameters: "/C sc.exe start {#LinkService} >nul 2>&1 & exit /b 0"; Flags: runhidden
 
 ; No [UninstallRun]: stopping, waiting for STOPPED and deleting the service are
@@ -378,8 +381,9 @@ begin
   Log('link shell: exit ' + IntToStr(ResultCode) + ': ' + String(Output));
 end;
 
-// After the files are in and before [Run] starts the services: store the code. The
-// fingerprint it prints is what the person reads to Digitrade to confirm the pairing.
+// After the files are in and after [Run] has started the services: store the code. The
+// link is already running and reads it from link.yaml on its next pass. The fingerprint
+// pair prints is what the person reads to Digitrade to confirm the pairing.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Token, OutFile: String;

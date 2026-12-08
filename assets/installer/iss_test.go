@@ -163,7 +163,8 @@ func TestInstallerShipsTheLink(t *testing.T) {
 			}
 		}
 	}
-	// The link starts after the pairing code is stored (CurStepChanged ssPostInstall runs before [Run]).
+	// The link is created before it is started. Setup runs [Run] before CurStepChanged(ssPostInstall),
+	// so the link is already running when the pairing code is stored.
 	if strings.Index(src, "sc.exe start {#LinkService}") < strings.Index(src, "sc.exe create {#LinkService}") {
 		t.Error("the link service starts before it is created")
 	}
