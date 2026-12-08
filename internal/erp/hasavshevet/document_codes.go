@@ -22,6 +22,15 @@ import (
 // as a purchase invoice. The read below is what tells them apart before the
 // first order: each code, the document type it becomes and that type's kind
 // flags. Configuration only: no document, no account, no person.
+//
+// The type a code becomes is not always DocumentsDefV6.ID. The vendor's import
+// script (MLAYIN.HDS ConvertDocumentId; digi-brain
+// reverse-engineering/hashavshevet/hds/MLAYIN.txt:7588) reads
+// DocumentsDefV6.AgentDocComrade too: when the run issues its documents
+// (import type -6; a -118 run leaves drafts and does not convert) and the
+// value is above 0, the document is created as THAT type; and -1 marks the
+// code not importable ("this document type cannot be imported"). So each code
+// answers its comrade as well.
 
 // MaxDocumentCodes bounds the read: a company has about 150 codes.
 const MaxDocumentCodes = 500
@@ -58,6 +67,29 @@ type DocumentCode struct {
 	// FixNumerator: 1 when issuing gives the document the type's own next
 	// number (ours then stays in Reference only).
 	FixNumerator int64 `json:"fixNumerator"`
+	// AgentDocComrade is DocumentsDefV6.AgentDocComrade as the importer reads
+	// it: 0 none; -1 the importer refuses a document with this code (not
+	// importable); above 0 the document type an import that issues its
+	// documents creates instead of ID (an import that leaves drafts keeps ID).
+	// Any other value is none to the importer, and answers 0.
+	AgentDocComrade int64 `json:"agentDocComrade"`
+	// Comrade is that type, present only when AgentDocComrade is above 0.
+	Comrade *DocumentType `json:"comrade,omitempty"`
+}
+
+// DocumentType is a company's document type as DocumentsDef has it: a code's
+// comrade. The fields are DocumentCode's own, with the same meaning.
+type DocumentType struct {
+	// Defined is whether DocumentsDef has the type; false leaves the name and
+	// the flags empty.
+	Defined      bool   `json:"defined"`
+	DocName      string `json:"docName"`
+	ForseenOrder int64  `json:"forseenOrder"`
+	StockUpdate  int64  `json:"stockUpdate"`
+	StockInOut   int64  `json:"stockInOut"`
+	SalesDoc     int64  `json:"salesDoc"`
+	UpdatFJurnal int64  `json:"updatFJurnal"`
+	FixNumerator int64  `json:"fixNumerator"`
 }
 
 // DocumentCodes is the company's code table as read.
@@ -81,6 +113,28 @@ type documentCodeRow struct {
 	ForseenOrder, StockUpdate  int64
 	StockInOut, SalesDoc       int64
 	UpdatFJurnal, FixNumerator int64
+	// AgentDocComrade as the table has it, and the DocumentsDef row it names
+	// (joined only when it is above 0).
+	AgentDocComrade int64
+	Comrade         documentTypeRow
+}
+
+// documentTypeRow is the comrade's DocumentsDef row as the database answers it.
+type documentTypeRow struct {
+	Defined                    int64
+	DocName                    string
+	ForseenOrder, StockUpdate  int64
+	StockInOut, SalesDoc       int64
+	UpdatFJurnal, FixNumerator int64
+}
+
+// scanDest are the row's fields in the query's column order.
+func (c *documentCodeRow) scanDest() []any {
+	return []any{&c.Version6Code, &c.Version6Name, &c.ID,
+		&c.Defined, &c.DocName, &c.ForseenOrder, &c.StockUpdate, &c.StockInOut, &c.SalesDoc, &c.UpdatFJurnal, &c.FixNumerator,
+		&c.AgentDocComrade,
+		&c.Comrade.Defined, &c.Comrade.DocName, &c.Comrade.ForseenOrder, &c.Comrade.StockUpdate, &c.Comrade.StockInOut,
+		&c.Comrade.SalesDoc, &c.Comrade.UpdatFJurnal, &c.Comrade.FixNumerator}
 }
 
 type documentCodeReader interface {
@@ -108,8 +162,7 @@ func (r sqlDocumentCodes) documentCodeRows(ctx context.Context) ([]documentCodeR
 	var out []documentCodeRow
 	for rows.Next() {
 		var c documentCodeRow
-		if err := rows.Scan(&c.Version6Code, &c.Version6Name, &c.ID, &c.Defined, &c.DocName, &c.ForseenOrder, &c.StockUpdate,
-			&c.StockInOut, &c.SalesDoc, &c.UpdatFJurnal, &c.FixNumerator); err != nil {
+		if err := rows.Scan(c.scanDest()...); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -118,7 +171,8 @@ func (r sqlDocumentCodes) documentCodeRows(ctx context.Context) ([]documentCodeR
 }
 
 // documentCodesQuery is the one read: every DocumentsDefV6 row with the
-// DocumentsDef type it names, one row past the cap. A LEFT JOIN, so a code
+// DocumentsDef type it names and, when its AgentDocComrade is above 0, the
+// type that names (the comrade), one row past the cap. LEFT JOINs, so a code
 // whose type the company does not define still shows (Defined 0). No
 // parameter and no caller's text: dbName is the box's own, IsSafeDBName-
 // checked. Each column is cast on its own (nothing relies on its exact type)
@@ -126,14 +180,23 @@ func (r sqlDocumentCodes) documentCodeRows(ctx context.Context) ([]documentCodeR
 func documentCodesQuery(dbName string) string {
 	return fmt.Sprintf(`SELECT TOP (%d) ISNULL(CAST(v.Version6Code AS nvarchar(40)), N''),
   ISNULL(CAST(v.Version6Name AS nvarchar(200)), N''), ISNULL(CAST(v.ID AS bigint), 0),
-  CAST(CASE WHEN d.DocumentID IS NULL THEN 0 ELSE 1 END AS bigint),
+%s,
+  ISNULL(CAST(v.AgentDocComrade AS bigint), 0),
+%s
+FROM [%[4]s].[dbo].[DocumentsDefV6] v
+LEFT JOIN [%[4]s].[dbo].[DocumentsDef] d ON d.DocumentID = v.ID
+LEFT JOIN [%[4]s].[dbo].[DocumentsDef] c ON v.AgentDocComrade > 0 AND c.DocumentID = v.AgentDocComrade
+ORDER BY v.ID, v.Version6Code`, MaxDocumentCodes+1, documentTypeColumns("d"), documentTypeColumns("c"), dbName)
+}
+
+// documentTypeColumns are one joined DocumentsDef row's eight columns:
+// whether it exists, its name and its six flags.
+func documentTypeColumns(alias string) string {
+	return strings.ReplaceAll(`  CAST(CASE WHEN d.DocumentID IS NULL THEN 0 ELSE 1 END AS bigint),
   ISNULL(CAST(d.DocName AS nvarchar(200)), N''),
   ISNULL(CAST(d.ForseenOrder AS bigint), 0), ISNULL(CAST(d.StockUpdate AS bigint), 0),
   ISNULL(CAST(d.StockInOut AS bigint), 0), ISNULL(CAST(d.SalesDoc AS bigint), 0),
-  ISNULL(CAST(d.UpdatFJurnal AS bigint), 0), ISNULL(CAST(d.FixNumerator AS bigint), 0)
-FROM [%[2]s].[dbo].[DocumentsDefV6] v
-LEFT JOIN [%[2]s].[dbo].[DocumentsDef] d ON d.DocumentID = v.ID
-ORDER BY v.ID, v.Version6Code`, MaxDocumentCodes+1, dbName)
+  ISNULL(CAST(d.UpdatFJurnal AS bigint), 0), ISNULL(CAST(d.FixNumerator AS bigint), 0)`, "d.", alias+".")
 }
 
 // documentCodeShape is a code line 4 can carry: the connector writes a
@@ -164,6 +227,19 @@ func ReadDocumentCodes(ctx context.Context, r documentCodeReader) (DocumentCodes
 			c.DocName = documentName(r.DocName)
 			c.ForseenOrder, c.StockUpdate, c.StockInOut, c.SalesDoc = r.ForseenOrder, r.StockUpdate, r.StockInOut, r.SalesDoc
 			c.UpdatFJurnal, c.FixNumerator = r.UpdatFJurnal, r.FixNumerator
+		}
+		switch {
+		case r.AgentDocComrade > 0:
+			c.AgentDocComrade = r.AgentDocComrade
+			c.Comrade = &DocumentType{Defined: r.Comrade.Defined != 0}
+			if c.Comrade.Defined {
+				c.Comrade.DocName = documentName(r.Comrade.DocName)
+				c.Comrade.ForseenOrder, c.Comrade.StockUpdate = r.Comrade.ForseenOrder, r.Comrade.StockUpdate
+				c.Comrade.StockInOut, c.Comrade.SalesDoc = r.Comrade.StockInOut, r.Comrade.SalesDoc
+				c.Comrade.UpdatFJurnal, c.Comrade.FixNumerator = r.Comrade.UpdatFJurnal, r.Comrade.FixNumerator
+			}
+		case r.AgentDocComrade == -1:
+			c.AgentDocComrade = -1
 		}
 		out.Codes = append(out.Codes, c)
 	}

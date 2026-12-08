@@ -13,7 +13,8 @@ import (
 
 // The company's document codes in state (digi-mcp G-291): state {"documentCodes": true} reads, in the company
 // database this box reads, every Hashavshevet-6 code the company maps (DocumentsDefV6) with the document type it
-// becomes and that type's kind flags (DocumentsDef) — hasavshevet.ReadDocumentCodes. It is what tells, before the
+// becomes and that type's kind flags (DocumentsDef), and its AgentDocComrade: the type an import that issues creates
+// instead, or -1 for a code the importer refuses — hasavshevet.ReadDocumentCodes. It is what tells, before the
 // first order, that the code an order would carry (documentId, or the connector's own 30 / 32 / 40 / 74) is this
 // company's order, quote or return and not another document: a code that exists but names another type imports with
 // no error. One fixed SELECT of configuration with the box's own login — no statement, name or number from the

@@ -18,7 +18,9 @@ import (
 // Every code and name below is made up: no company's own table is in a fixture.
 var sampleDocumentCodes = hasavshevet.DocumentCodes{Codes: []hasavshevet.DocumentCode{
 	{Version6Code: "30", Version6Name: "הזמנה לדוגמה", ID: 906, Defined: true, DocName: "הזמנת לקוח לדוגמה", ForseenOrder: -1, StockInOut: 1, SalesDoc: 1},
-	{Version6Code: "40", Version6Name: "הצעה לדוגמה", ID: 931, Defined: true, DocName: "חשבונית רכש לדוגמה", StockUpdate: 1, UpdatFJurnal: -1},
+	{Version6Code: "40", Version6Name: "הצעה לדוגמה", ID: 931, Defined: true, DocName: "חשבונית רכש לדוגמה", StockUpdate: 1, UpdatFJurnal: -1,
+		AgentDocComrade: 940, Comrade: &hasavshevet.DocumentType{Defined: true, DocName: "הצעת מחיר לדוגמה", SalesDoc: 1}},
+	{Version6Code: "74", Version6Name: "החזרה לדוגמה", ID: 974, Defined: true, DocName: "תעודת החזרה לדוגמה", SalesDoc: 1, StockUpdate: 1, AgentDocComrade: -1},
 }}
 
 // state {documentCodes: true} reads the company database this box reads, and only when asked.
@@ -30,7 +32,7 @@ func TestStateDocumentCodesReadsTheCompanyDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := st.DocumentCodes
-	if c == nil || c.Database != "erp_db" || c.Detail != "" || c.NoDatabase || !c.Untrusted || c.Truncated || len(c.Codes) != 2 {
+	if c == nil || c.Database != "erp_db" || c.Detail != "" || c.NoDatabase || !c.Untrusted || c.Truncated || len(c.Codes) != 3 {
 		t.Fatalf("documentCodes %+v", c)
 	}
 	if o := c.Codes[0]; o.Version6Code != "30" || o.ID != 906 || o.ForseenOrder != -1 || o.SalesDoc != 1 {
@@ -72,17 +74,38 @@ func TestStateDocumentCodesWire(t *testing.T) {
 		t.Fatalf("block %s", out)
 	}
 	var codes []map[string]json.RawMessage
-	if err := json.Unmarshal(block["codes"], &codes); err != nil || len(codes) != 2 {
+	if err := json.Unmarshal(block["codes"], &codes); err != nil || len(codes) != 3 {
 		t.Fatalf("codes %s: %v", block["codes"], err)
 	}
 	for _, k := range []string{"version6Code", "version6Name", "id", "defined", "docName", "forseenOrder", "stockUpdate", "stockInOut",
-		"salesDoc", "updatFJurnal", "fixNumerator"} {
-		if codes[0][k] == nil {
-			t.Errorf("a code lacks %q: %s", k, block["codes"])
+		"salesDoc", "updatFJurnal", "fixNumerator", "agentDocComrade"} {
+		for i := range codes {
+			if codes[i][k] == nil {
+				t.Errorf("code %d lacks %q: %s", i, k, block["codes"])
+			}
 		}
 	}
-	if len(codes[0]) != 11 || string(codes[0]["version6Code"]) != `"30"` || string(codes[0]["stockUpdate"]) != "0" {
+	// no comrade: 0 is written (a value: none), and no comrade object
+	if len(codes[0]) != 12 || string(codes[0]["version6Code"]) != `"30"` || string(codes[0]["stockUpdate"]) != "0" ||
+		string(codes[0]["agentDocComrade"]) != "0" {
 		t.Errorf("code 30 on the wire: %s", block["codes"])
+	}
+	// a comrade: the type an issuing import creates, with the same eight type fields and nothing else
+	var comrade map[string]json.RawMessage
+	if err := json.Unmarshal(codes[1]["comrade"], &comrade); err != nil || len(codes[1]) != 13 || string(codes[1]["agentDocComrade"]) != "940" {
+		t.Fatalf("code 40 on the wire: %s: %v", block["codes"], err)
+	}
+	for _, k := range []string{"defined", "docName", "forseenOrder", "stockUpdate", "stockInOut", "salesDoc", "updatFJurnal", "fixNumerator"} {
+		if comrade[k] == nil {
+			t.Errorf("a comrade lacks %q: %s", k, codes[1]["comrade"])
+		}
+	}
+	if len(comrade) != 8 || string(comrade["defined"]) != "true" || string(comrade["salesDoc"]) != "1" || string(comrade["stockUpdate"]) != "0" {
+		t.Errorf("code 40's comrade on the wire: %s", codes[1]["comrade"])
+	}
+	// not importable: -1, and no comrade object
+	if len(codes[2]) != 12 || string(codes[2]["agentDocComrade"]) != "-1" {
+		t.Errorf("code 74 on the wire: %s", block["codes"])
 	}
 
 	// an unknown key is still refused, as every state input is: documentCodes is a switch, not a place for SQL

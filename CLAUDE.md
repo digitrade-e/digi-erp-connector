@@ -199,8 +199,12 @@ only, tail-read, redacted like the connector's logs; `state` `imports` (counts b
 connector runs as LocalSystem. **`state` `documentCodes`** (feature `document_codes`, digi-mcp G-291;
 `provision/state_document_codes.go`, `hasavshevet/document_codes.go`; `docs/provisioning.md` § logs and state):
 `{"documentCodes": true}` reads the company's Hashavshevet-6 codes and the document type each becomes — ONE fixed
-SELECT (`DocumentsDefV6 LEFT JOIN DocumentsDef ON DocumentID = v.ID`), at most 500 rows (`truncated` past it), 15 s,
-the box's own login (`companyDB`), configuration only. The input is a switch: never let it carry a table, a column or
+SELECT (`DocumentsDefV6 LEFT JOIN DocumentsDef ON DocumentID = v.ID`, and `DocumentsDef` again on
+`v.AgentDocComrade` where that is above 0), at most 500 rows (`truncated` past it), 15 s,
+the box's own login (`companyDB`), configuration only. Each code answers `agentDocComrade` as the importer reads it
+(MLAYIN `ConvertDocumentId`): above 0 the type an import that issues creates instead of `id`, with that type as
+`comrade`; −1 not importable; anything else 0. The row's fields and the select list are held to the same count by
+`scanDest` (20 columns): add a column in both. The input is a switch: never let it carry a table, a column or
 a filter (there is deliberately no command that runs a caller's SQL either). The two names are the company's free
 text: `documentName` strips control / format characters and clips to 60; a failed read is a fixed `detail` by SQL
 error class, never the driver's text. The connector decides nothing from it (the kind of document is a tenant

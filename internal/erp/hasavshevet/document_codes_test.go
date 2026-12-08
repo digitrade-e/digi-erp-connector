@@ -73,6 +73,52 @@ func TestReadDocumentCodes_NoneIsAnEmptyList(t *testing.T) {
 	}
 }
 
+// AgentDocComrade is answered as the importer reads it (MLAYIN ConvertDocumentId): above 0 the type an issuing import
+// creates instead, with that type's own name and flags; -1 not importable; anything else none.
+func TestReadDocumentCodes_Comrade(t *testing.T) {
+	f := &fakeDocumentCodes{rows: []documentCodeRow{
+		// an order numbered by Hashavshevet whose issued document is the agent order, which is not
+		{Version6Code: "30", ID: 906, Defined: 1, DocName: "הזמנת לקוח לדוגמה", ForseenOrder: -1, StockInOut: 1, SalesDoc: 1, FixNumerator: 1,
+			AgentDocComrade: 907, Comrade: documentTypeRow{Defined: 1, DocName: " הזמנת\u202e סוכן\nלדוגמה ", ForseenOrder: -1, StockInOut: 1, SalesDoc: 1}},
+		// a comrade the company does not define: it shows, with nothing of a type
+		{Version6Code: "31", ID: 907, Defined: 1, AgentDocComrade: 999, Comrade: documentTypeRow{DocName: "x", ForseenOrder: -1, SalesDoc: 1, FixNumerator: 1}},
+		// its own comrade
+		{Version6Code: "32", ID: 908, Defined: 1, AgentDocComrade: 908, Comrade: documentTypeRow{Defined: 1, UpdatFJurnal: -1, StockUpdate: 1}},
+		// not importable: no comrade, whatever the row carries
+		{Version6Code: "40", ID: 940, Defined: 1, AgentDocComrade: -1, Comrade: documentTypeRow{Defined: 1, DocName: "x", SalesDoc: 1}},
+		// none, and what the importer reads as none
+		{Version6Code: "74", ID: 974, Defined: 1, Comrade: documentTypeRow{Defined: 1, DocName: "x"}},
+		{Version6Code: "75", ID: 975, Defined: 1, AgentDocComrade: -7, Comrade: documentTypeRow{Defined: 1, DocName: "x"}},
+	}}
+	got, err := ReadDocumentCodes(context.Background(), f)
+	if err != nil || len(got.Codes) != 6 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	by := map[string]DocumentCode{}
+	for _, c := range got.Codes {
+		by[c.Version6Code] = c
+	}
+	if c := by["30"]; c.AgentDocComrade != 907 || c.Comrade == nil || !c.Comrade.Defined || c.Comrade.DocName != "הזמנת סוכן לדוגמה" ||
+		c.Comrade.ForseenOrder != -1 || c.Comrade.StockInOut != 1 || c.Comrade.SalesDoc != 1 || c.Comrade.FixNumerator != 0 ||
+		c.FixNumerator != 1 || c.ID != 906 {
+		t.Errorf("code 30 and its comrade: %+v %+v", c, c.Comrade)
+	}
+	if c := by["31"]; c.AgentDocComrade != 999 || c.Comrade == nil || *c.Comrade != (DocumentType{}) {
+		t.Errorf("an undefined comrade carries a type's values: %+v %+v", c, c.Comrade)
+	}
+	if c := by["32"]; c.AgentDocComrade != 908 || c.Comrade == nil || c.Comrade.UpdatFJurnal != -1 || c.Comrade.StockUpdate != 1 {
+		t.Errorf("code 32 %+v %+v", c, c.Comrade)
+	}
+	if c := by["40"]; c.AgentDocComrade != -1 || c.Comrade != nil {
+		t.Errorf("a code that is not importable: %+v %+v", c, c.Comrade)
+	}
+	for _, code := range []string{"74", "75"} {
+		if c := by[code]; c.AgentDocComrade != 0 || c.Comrade != nil {
+			t.Errorf("code %s has no comrade: %+v %+v", code, c, c.Comrade)
+		}
+	}
+}
+
 // The row cap: one row past it is cut and said (truncated), so a code missing from the answer is not read as
 // missing from the company.
 func TestReadDocumentCodes_RowCap(t *testing.T) {
@@ -108,6 +154,9 @@ func TestDocumentCodesQuery(t *testing.T) {
 		"SELECT TOP (501) ",
 		"FROM [erp_db].[dbo].[DocumentsDefV6] v",
 		"LEFT JOIN [erp_db].[dbo].[DocumentsDef] d ON d.DocumentID = v.ID",
+		// the comrade: joined only when the code has one (above 0), so -1 and 0 join nothing
+		"LEFT JOIN [erp_db].[dbo].[DocumentsDef] c ON v.AgentDocComrade > 0 AND c.DocumentID = v.AgentDocComrade",
+		"ISNULL(CAST(v.AgentDocComrade AS bigint), 0)",
 		"ORDER BY v.ID, v.Version6Code",
 	} {
 		if !strings.Contains(q, want) {
@@ -117,8 +166,32 @@ func TestDocumentCodesQuery(t *testing.T) {
 	if strings.Count(strings.ToUpper(q), "SELECT") != 1 {
 		t.Errorf("more than one SELECT:\n%s", q)
 	}
-	if strings.Count(q, "[dbo].[") != 2 {
-		t.Errorf("the query reads another table than the two:\n%s", q)
+	if strings.Count(q, "[dbo].[") != 3 || strings.Count(q, "[erp_db].[dbo].[DocumentsDefV6] ") != 1 ||
+		strings.Count(q, "[erp_db].[dbo].[DocumentsDef] ") != 2 || strings.Count(strings.ToUpper(q), "JOIN") != 2 {
+		t.Errorf("the query reads another table than the two (DocumentsDef twice: the type and its comrade):\n%s", q)
+	}
+	// every column the row scans is in the select list, in the same number: the main type's eight and the comrade's
+	// eight are the same eight
+	list := q[len("SELECT TOP (501) "):strings.Index(q, "\nFROM")]
+	var columns, depth int
+	for _, r := range list {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				columns++
+			}
+		}
+	}
+	if dest := len((&documentCodeRow{}).scanDest()); columns+1 != dest || dest != 20 {
+		t.Errorf("the select list has %d columns, the row scans %d (want 20)", columns+1, dest)
+	}
+	if strings.ReplaceAll(documentTypeColumns("d"), "d.", "c.") != documentTypeColumns("c") || strings.Count(q, documentTypeColumns("c")) != 1 ||
+		strings.Count(q, documentTypeColumns("d")) != 1 {
+		t.Errorf("the comrade's columns are not the type's own:\n%s", q)
 	}
 	for _, never := range []string{";", "--", "/*", "@"} {
 		if strings.Contains(q, never) {

@@ -909,12 +909,27 @@ purchase invoice. This read is what shows it before the first order.
 ```json
 {"database": "<db.database>", "untrusted": true, "codes": [
   {"version6Code": "30", "version6Name": "…", "id": 906, "defined": true, "docName": "…",
-   "forseenOrder": -1, "stockUpdate": 0, "stockInOut": 1, "salesDoc": 1, "updatFJurnal": 0, "fixNumerator": 0}]}
+   "forseenOrder": -1, "stockUpdate": 0, "stockInOut": 1, "salesDoc": 1, "updatFJurnal": 0, "fixNumerator": 1,
+   "agentDocComrade": 907,
+   "comrade": {"defined": true, "docName": "…", "forseenOrder": -1, "stockUpdate": 0, "stockInOut": 1,
+               "salesDoc": 1, "updatFJurnal": 0, "fixNumerator": 0}}]}
 ```
 
-- One fixed `SELECT` of `DocumentsDefV6 LEFT JOIN DocumentsDef ON DocumentID = DocumentsDefV6.ID`: no statement,
-  table, name or number comes from the caller (`documentCodes` is a switch), and it reads configuration only — no
-  document, account or person. At most **500** rows, within **15 s**.
+- One fixed `SELECT` of `DocumentsDefV6 LEFT JOIN DocumentsDef ON DocumentID = DocumentsDefV6.ID`, and a second
+  `LEFT JOIN DocumentsDef` on `AgentDocComrade` where that is above 0: no statement, table, name or number comes from
+  the caller (`documentCodes` is a switch), and it reads configuration only — no document, account or person. At most
+  **500** rows, within **15 s**.
+- **`agentDocComrade`: the type a code becomes is not always `id`.** The vendor's import script (MLAYIN.HDS
+  `ConvertDocumentId`) reads `DocumentsDefV6.AgentDocComrade`:
+  - **above 0**: an import that **issues** its documents (Masofon import type −6) creates the document as that type,
+    not as `id`. An import that leaves drafts (type −118) keeps `id`. `comrade` is that type: the same eight type
+    fields as the code's own (`defined`, `docName` and the six flags), read from `DocumentsDef` and shaped the same
+    way. A comrade the company does not define has `defined: false` and nothing else.
+  - **−1**: the importer refuses a document with this code as a type that cannot be imported.
+  - **0**: none. Any other value is none to the importer too, and answers 0.
+
+  `comrade` is present only when `agentDocComrade` is above 0. So a code's kind and its `fixNumerator` are the
+  comrade's for an issuing import: a plain order numbered by Hashavshevet can issue as an agent order that is not.
 - `codes` are the rows whose code is digits (what line 4 can carry), by code. `otherCodes` counts the rest;
   `truncated: true` says the table holds more than 500 rows, so a code missing from the answer is not known to be
   missing from the company. `defined: false` is a code whose type `DocumentsDef` does not have: its name and flags
@@ -930,7 +945,8 @@ purchase invoice. This read is what shows it before the first order.
 - The two names are the company's own text: one line, at most 60 characters, with control, invisible and
   direction-changing characters removed; `untrusted`, data to show.
 
-The connector itself decides nothing from it: which document an order becomes is the tenant's choice. digi-mcp reads
+The connector itself decides nothing from it: which document an order becomes is the tenant's choice. It does not
+read which import type the box's Masofon profile has here (`discover` does): a reader judges both cases. digi-mcp reads
 it (`connector_state {documentCodes: true}`) and warns, at plan time, when an outbound mapping's code is not this
 company's order, quote or return.
 

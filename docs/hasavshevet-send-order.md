@@ -106,7 +106,9 @@ These are Hashavshevet-6 codes, and what each one **is** differs per company: th
 the company's own `DocumentsDefV6`. A code the company does not map refuses every line; a code it maps to another kind
 of document (a purchase invoice where a quote was meant) imports with no error. `digi-erp-connector-provision state`
 with `{"documentCodes":true}` reads the company's table — each code, the document type it becomes and that type's kind
-flags ([provisioning.md § logs and state](provisioning.md#logs-and-state-plan-086-c4)).
+flags ([provisioning.md § logs and state](provisioning.md#logs-and-state-plan-086-c4)). The type is not always the
+code's own `ID`: when the import issues its documents and the code's `AgentDocComrade` is above 0, Hashavshevet
+creates the document as that type, and −1 there makes the code not importable. The read answers both.
 
 ### Document fields (DIG-1295)
 
