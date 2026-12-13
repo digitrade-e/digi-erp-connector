@@ -422,6 +422,10 @@ type fakeDB struct {
 	codesErr      error
 	codesAsked    []string
 	codesGiven    []time.Duration
+	// readerFindings / readerErr answer ReaderProof (G-327); readerAsked counts the proofs.
+	readerFindings []string
+	readerErr      error
+	readerAsked    int
 }
 
 // login is the server's password for a least-privilege login, and whether
@@ -490,6 +494,15 @@ func (c fakeConn) DocumentCodes(ctx context.Context, database string) (hasavshev
 		return hasavshevet.DocumentCodes{}, c.db.codesErr
 	}
 	return c.db.documentCodes, nil
+}
+func (c fakeConn) ReaderProof(context.Context) (ReaderProof, error) {
+	c.db.mu.Lock()
+	defer c.db.mu.Unlock()
+	c.db.readerAsked++
+	if c.db.readerErr != nil {
+		return ReaderProof{}, c.db.readerErr
+	}
+	return ReaderProof{Database: "erp_db", Objects: 640, Findings: c.db.readerFindings}, nil
 }
 func (c fakeConn) Close() error { return nil }
 func (c fakeConn) EnsureProcedures(context.Context) ([]hasavshevet.ProcedureResult, error) {

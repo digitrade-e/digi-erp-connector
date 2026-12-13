@@ -137,7 +137,10 @@ type DBSpec struct {
 	// G-325, maayan 2026-12-13). The connector then only reads with the login
 	// given; /api/priceAndStockHandler fails until the procedures exist, and
 	// prices and stock come from saved queries instead. Feature
-	// skip_procedures.
+	// skip_procedures. With leastPrivilege off, the login given is proved to
+	// read and nothing else before anything is written (proveReader, G-327):
+	// behind the link that proof is what lets the box keep it. Feature
+	// reader_login.
 	SkipProcedures bool `json:"skipProcedures,omitempty"`
 }
 

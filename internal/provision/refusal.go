@@ -102,4 +102,8 @@ const (
 	// CodeUpgradeRunning: an upgrade over the link is pending, and its setup stops the services and replaces this
 	// program (review M1).
 	CodeUpgradeRunning = "upgrade_running"
+	// CodeLoginNotReadOnly: apply with skipProcedures and the client's own login (digi-mcp G-327) — the box could not
+	// prove that the login only reads (a server role, a permission that writes or administers, a write or EXECUTE on
+	// an object, or a write in another database it can open), or could not read its permissions: nothing written.
+	CodeLoginNotReadOnly = "login_not_read_only"
 )

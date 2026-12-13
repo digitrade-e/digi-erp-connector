@@ -93,6 +93,10 @@ var List = []Feature{
 	// digi-mcp G-325: apply's db.skipProcedures creates no Hasavshevet procedures in the company's database (a vendor
 	// that allows no object of ours there; prices and stock then come from saved queries).
 	{Name: "skip_procedures", Inputs: []string{"apply.db.skipProcedures"}},
+	// digi-mcp G-327 (maayan, 2026-12-13): with skipProcedures and leastPrivilege off, apply keeps the client's own
+	// login — behind the link too — only once the box proved, with it, that it reads and nothing else (apply --check,
+	// apply; verify's db.reader again).
+	{Name: "reader_login", Inputs: []string{"verify.db.reader"}, Other: "behind the link apply takes skipProcedures with the client's own login once it is proved read-only (login_not_read_only otherwise)"},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.

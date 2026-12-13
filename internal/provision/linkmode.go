@@ -83,9 +83,11 @@ func (s Spec) ValidateFor(linked bool, systemDirs []string) *Refusal {
 		return r
 	}
 	// A login of the connector's own, never sa or any login the client gave as it is: whoever holds the connector's
-	// credential can run SQL through custom_sql, and a sysadmin login of another name is sa by another name.
-	if !s.DB.None() && (s.DB.AllowSa || !s.DB.LeastPrivilege) {
-		return refuse(CodeSaLinkMode, "set leastPrivilege: true — behind the link the connector keeps a login of its own",
+	// credential can run SQL through custom_sql, and a sysadmin login of another name is sa by another name. The one
+	// exception is skipProcedures (G-327: a vendor that allows no login of ours): the login the client gave is kept only
+	// once apply has proved, with it, that it reads and does nothing else (proveReader, login_not_read_only).
+	if !s.DB.None() && (s.DB.AllowSa || (!s.DB.LeastPrivilege && !s.DB.SkipProcedures)) {
+		return refuse(CodeSaLinkMode, "set leastPrivilege: true — behind the link the connector keeps a login of its own (or skipProcedures with a login that only reads)",
 			"behind the link the connector never keeps the login the client gave (allowSa %v, leastPrivilege %v)", s.DB.AllowSa, s.DB.LeastPrivilege)
 	}
 	return nil

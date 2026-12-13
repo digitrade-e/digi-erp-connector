@@ -206,6 +206,15 @@ Then:
    ours in its database, nothing is created, the step says `skipped`, and the connector reads with the login given
    (typically the vendor's read-only one, `leastPrivilege` off). `/api/priceAndStockHandler` then fails until the
    procedures exist; prices and stock come from saved queries instead.
+   With `leastPrivilege` off the login given is first **proved read-only** with its own connection (feature
+   `reader_login`, digi-mcp G-327), at `apply --check` and at `apply`, before anything is written: no fixed server
+   role (sysadmin, securityadmin, serveradmin, setupadmin, processadmin, diskadmin, dbcreator, bulkadmin); server
+   permissions only `CONNECT …`, `VIEW …` and `SELECT ALL USER SECURABLES`; in its database only `CONNECT`, `SELECT`,
+   `SHOWPLAN`, `REFERENCES`, `UNMASK` and `VIEW …`; no `INSERT`, `UPDATE`, `DELETE`, `ALTER`, `CONTROL`,
+   `TAKE OWNERSHIP` or `EXECUTE` on any of its objects; and no write, change or `EXECUTE` in any other database it can
+   open. Anything else, or a proof that could not be read, refuses `login_not_read_only` (it names what it found:
+   four of a kind and how many more). This proof is what lets a box behind the link keep the client's login (below).
+   `verify` with `"db": {"reader": true}` runs it again with the stored password (its check `reader`).
 7. `leastPrivilege`: the login (`db.login`, default `erp_connector_read`) is created or
    given a new password (born here, kept only in DPAPI and SQL Server), with the grants of
    `scripts/sql/least-privilege-read-node.sql`, and logged in once to prove it. A
@@ -290,7 +299,8 @@ The API credential is not restated (an `auth` key is an unknown field). With `le
 with a password this box knows is **kept without any administrator** — a host, port or encryption change needs no
 `sa`; `admin` (or `db.user`/`db.password`, apply's convention — not both) is needed only to create or take over the
 login (`least_privilege_failed` otherwise) and installs the Hasavshevet procedures when it comes. Without
-`leastPrivilege` (WinRM only: behind the link `sa_link_mode`) the connector logs in as `db.user` with `db.password`,
+`leastPrivilege` (WinRM only: behind the link `sa_link_mode`, unless `skipProcedures` with a login proved read-only)
+the connector logs in as `db.user` with `db.password`,
 or with the stored password when it is left out and `db.user` is the login in use; `sa` needs `allowSa`. `"db":
 {"mode": "none"}` turns the database off.
 
@@ -825,7 +835,8 @@ actually changed.
 | `busy` | another run (or an upgrade over the link) holds `provision\.lock` |
 | `upgrade_running` | an upgrade over the link is pending (its job written, no result yet): its setup stops the services and replaces this program; ask `upgrade-result` |
 | `port_proof_failed` | the restarted connector did not answer (for `db`: or its database did not); the pre-image was put back (`daemon`: nothing to put back) |
-| `sa_link_mode` | behind the link (below), `allowSa`: the connector never keeps `sa` there |
+| `sa_link_mode` | behind the link (below), `allowSa`, or the client's login without `skipProcedures`: the connector never keeps `sa` there |
+| `login_not_read_only` | `skipProcedures` with the client's login: the login does more than read, or its permissions could not be read (G-327); nothing written |
 | `importer_not_erp` | behind the link, an importer that is not `has.exe` or a `.bat`/`.cmd`, or one in a system folder |
 | `image_folder_forbidden` | behind the link, an image folder in a system folder or a user's `AppData` |
 | `preimage_missing` | `restore` was given an unknown change set, or one that changed nothing |
@@ -996,6 +1007,8 @@ the WinRM path is unchanged:
   is neither a refusal nor a `discover` defect, and a `firewall` block for a loopback listen is refused as pointless.
 - **`allowSa` is refused** (`sa_link_mode`): whoever holds the connector's credential can register and run SQL through
   `custom_sql`, so behind the link the connector's own login is never `sa`. `sa` once, for `leastPrivilege`, is fine.
+  Nor any other login the client gave, with one exception (G-327): `skipProcedures` with a login `apply` proved
+  read-only (step 6), for an ERP vendor that allows no login of ours.
 - **The order importer** is Hasavshevet's `has.exe` or a `.bat`/`.cmd`, outside `%SystemRoot%`, `%ProgramFiles%`,
   `%ProgramFiles(x86)%` and `%ProgramData%` (`importer_not_erp`): it runs as LocalSystem once per order.
 - **Image folders** are outside those folders and outside any `AppData` (`image_folder_forbidden`): `/api/file` serves
