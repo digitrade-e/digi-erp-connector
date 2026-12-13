@@ -115,6 +115,9 @@ type Database interface {
 	// DocumentCodes reads the company's Hashavshevet-6 document codes in database (hasavshevet.ReadDocumentCodes:
 	// one bounded SELECT over DocumentsDefV6 and DocumentsDef); database must have passed hasavshevet.IsSafeDBName.
 	DocumentCodes(ctx context.Context, database string) (hasavshevet.DocumentCodes, error)
+	// ReaderProof reads this login's own permissions (digi-mcp G-327): what it may do beyond reading, on the server,
+	// in the connection's database, on its objects and in every other database it can open. Fixed reads only.
+	ReaderProof(ctx context.Context) (ReaderProof, error)
 	Close() error
 }
 

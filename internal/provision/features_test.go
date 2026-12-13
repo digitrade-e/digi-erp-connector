@@ -18,6 +18,7 @@ var featureInputs = map[string]reflect.Type{
 	"folder-acl": reflect.TypeOf(FolderACLInput{}),
 	"state":      reflect.TypeOf(StateInput{}),
 	"logs":       reflect.TypeOf(LogsInput{}),
+	"verify":     reflect.TypeOf(VerifyInput{}),
 	"upgrade":    reflect.TypeOf(linkproto.UpgradeSpec{}),
 }
 

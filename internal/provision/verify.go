@@ -29,9 +29,13 @@ type VerifyInput struct {
 	DB *VerifyDB `json:"db,omitempty"`
 }
 
-// VerifyDB is what verify expects of the database: only {"mode":"none"}.
+// VerifyDB is what verify expects of the database: {"mode":"none"} for a box without one, or {"reader": true} for a box
+// that keeps the client's own login (skipProcedures, G-327): the login is proved again to read and nothing else.
 type VerifyDB struct {
-	Mode string `json:"mode"`
+	Mode string `json:"mode,omitempty"`
+	// Reader: read the configured login's own permissions with its stored password (ReaderProof); any one beyond reading
+	// fails the "reader" check. Feature reader_login.
+	Reader bool `json:"reader,omitempty"`
 }
 
 // VerifyResult is every check and whether all passed.
@@ -53,10 +57,18 @@ type Check struct {
 // writes nothing.
 func Verify(ctx context.Context, env Env, in VerifyInput) (*VerifyResult, error) {
 	res := &VerifyResult{Checks: []Check{}}
-	if in.DB != nil && in.DB.Mode != DBModeNone {
-		return res, refuse(CodeSpecInvalid, `send "db": {"mode": "none"} for a box without a database, or leave db out`, "db.mode %q is not known", in.DB.Mode)
+	switch {
+	case in.DB == nil:
+	case in.DB.Mode == DBModeNone && in.DB.Reader:
+		return res, refuse(CodeSpecInvalid, `send "db": {"mode": "none"} or "db": {"reader": true}, not both`, "db.mode none with db.reader")
+	case in.DB.Mode != DBModeNone && !in.DB.Reader:
+		return res, refuse(CodeSpecInvalid, `send "db": {"mode": "none"} for a box without a database, "db": {"reader": true} for a box that keeps the client's read-only login, or leave db out`,
+			"db.mode %q is not known", in.DB.Mode)
+	case in.DB.Mode != "" && in.DB.Mode != DBModeNone:
+		return res, refuse(CodeSpecInvalid, `leave db.mode out with db.reader`, "db.mode %q is not known", in.DB.Mode)
 	}
-	dbless := in.DB != nil
+	dbless := in.DB != nil && in.DB.Mode == DBModeNone
+	reader := in.DB != nil && in.DB.Reader
 	add := func(name string, ok bool, format string, args ...any) {
 		res.Checks = append(res.Checks, Check{Name: name, OK: ok, Detail: fmt.Sprintf(format, args...)})
 	}
@@ -132,6 +144,11 @@ func Verify(ctx context.Context, env Env, in VerifyInput) (*VerifyResult, error)
 		}
 	}
 
+	if reader {
+		ok, detail := verifyReader(ctx, env, &cfg)
+		add("reader", ok, "%s", detail)
+	}
+
 	name := in.FirewallRule
 	if name == "" {
 		name = DefaultFirewallRule
@@ -153,6 +170,26 @@ func Verify(ctx context.Context, env Env, in VerifyInput) (*VerifyResult, error)
 		res.OK = res.OK && c.OK
 	}
 	return res, nil
+}
+
+// verifyReader proves again that the configured login reads and does nothing else (G-327), with its stored password.
+// A driver's text is never echoed: it can carry the DSN.
+func verifyReader(ctx context.Context, env Env, cfg *config.Config) (bool, string) {
+	conn, _, detail := companyDB(env, cfg)
+	if conn == nil {
+		return false, "not proved: " + detail
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(ctx, readerProofTime)
+	defer cancel()
+	p, err := conn.ReaderProof(ctx)
+	switch {
+	case err != nil:
+		return false, "not proved: the login's permissions could not be read"
+	case len(p.Findings) > 0:
+		return false, fmt.Sprintf("the login %s does more than read in %s: %s", cfg.DB.User, p.Database, strings.Join(p.Findings, "; "))
+	}
+	return true, fmt.Sprintf("the login %s only reads in %s (%d objects asked)", cfg.DB.User, p.Database, p.Objects)
 }
 
 func orUnknown(s string) string {

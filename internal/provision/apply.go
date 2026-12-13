@@ -678,6 +678,9 @@ func (a *applier) planLogin(ctx context.Context, admin Database) error {
 	if !a.s.DB.LeastPrivilege {
 		a.loginPlan = "given"
 		a.dbPassword = a.s.DB.Password
+		if a.s.DB.SkipProcedures { // G-327: the client's own login only once it is proved to read and nothing else
+			return a.proveReader(ctx, admin)
+		}
 		return nil
 	}
 	login := a.s.DB.login()
