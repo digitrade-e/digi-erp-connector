@@ -64,6 +64,7 @@ UTF-8 as mojibake; every JSON reader decodes it back. Exit codes: 0 done, 1 refu
     "login": "erp_connector_node2",       // optional: its name, erp_connector_…; default erp_connector_read
     "rotateLogin": false,                 // give an existing login this box does not know a new password (see below)
     "allowSa": false,                     // keep sa as the connector's login (refused otherwise)
+    "skipProcedures": false,              // create no Hasavshevet procedures (feature skip_procedures; see step 6)
     "encrypt": true, "trustServerCertificate": true   // optional: left out keeps the box's
   },
   "sendOrderDir": "C:\\digiorders",      // left out keeps the box's; "" turns orders off
@@ -200,7 +201,11 @@ Then:
    - A run that changed nothing keeps no pre-image, so it never pushes a real
      restore point out. The last five are kept. They hold `config.yaml`, credential
      in clear, under the data directory's DACL.
-6. Hasavshevet: `GPRICE_Bulk` and `GetOnHandStockForSkus` are created where missing.
+6. Hasavshevet: `GPRICE_Bulk` and `GetOnHandStockForSkus` are created where missing — unless
+   `db.skipProcedures` (feature `skip_procedures`, digi-mcp G-325): for a company whose ERP vendor allows no object of
+   ours in its database, nothing is created, the step says `skipped`, and the connector reads with the login given
+   (typically the vendor's read-only one, `leastPrivilege` off). `/api/priceAndStockHandler` then fails until the
+   procedures exist; prices and stock come from saved queries instead.
 7. `leastPrivilege`: the login (`db.login`, default `erp_connector_read`) is created or
    given a new password (born here, kept only in DPAPI and SQL Server), with the grants of
    `scripts/sql/least-privilege-read-node.sql`, and logged in once to prove it. A

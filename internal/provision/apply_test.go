@@ -413,3 +413,51 @@ func TestVerify_TheFirewallRuleOnlyWhenAskedFor(t *testing.T) {
 		t.Error("a rule that was asked for and is missing passed")
 	}
 }
+
+// digi-mcp G-325: a company whose ERP vendor allows no object of ours in its database. With skipProcedures the apply
+// creates no procedure, the login given is the connector's own (no least-privilege login), and the step says so.
+func TestApply_SkipProceduresCreatesNothingInTheDatabase(t *testing.T) {
+	sys, fdb, orders := handInstallBox(t)
+	env := testEnv(sys, fdb)
+	spec := handInstallSpec(orders)
+	fdb.setLogin("reader", "reader-pass") // the vendor's read-only login: it could not create a procedure anyway
+	spec.DB.User, spec.DB.Password = "reader", "reader-pass"
+	spec.DB.LeastPrivilege, spec.DB.SkipProcedures = false, true
+
+	res, err := Apply(context.Background(), env, spec)
+	if err != nil {
+		t.Fatalf("Apply: %v\nresult: %+v", err, res)
+	}
+	if fdb.procsMade {
+		t.Error("the Hasavshevet procedures were created although the spec says skipProcedures")
+	}
+	if fdb.loginCalls != 0 {
+		t.Errorf("a least-privilege login was made (%d calls)", fdb.loginCalls)
+	}
+	st, ok := stepByName(res, "procedures")
+	if !ok || st.Changed || !strings.HasPrefix(st.Detail, "skipped") {
+		t.Errorf("procedures step = %+v (found %v)", st, ok)
+	}
+	cfg, _ := readConfig(t, sys.dir)
+	if cfg.DB.Database != "erp_db" || cfg.DB.User != "reader" {
+		t.Errorf("db = %s as %s", cfg.DB.Database, cfg.DB.User)
+	}
+}
+
+// Without skipProcedures the procedures are still created: the switch is opt-in.
+func TestApply_ProceduresStayTheDefault(t *testing.T) {
+	sys, fdb, orders := handInstallBox(t)
+	if _, err := Apply(context.Background(), testEnv(sys, fdb), handInstallSpec(orders)); err != nil {
+		t.Fatal(err)
+	}
+	if !fdb.procsMade {
+		t.Error("the procedures were not created by default")
+	}
+}
+
+// mode none takes no other db field, skipProcedures included.
+func TestSkipProceduresIsNotADBlessField(t *testing.T) {
+	if r := validateDBMode(DBSpec{Mode: DBModeNone, SkipProcedures: true}); r == nil || r.Code != CodeSpecInvalid {
+		t.Errorf("mode none with skipProcedures: %v", r)
+	}
+}

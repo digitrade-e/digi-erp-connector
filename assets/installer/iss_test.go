@@ -328,9 +328,6 @@ func TestInstallerShipsTheProvisionTool(t *testing.T) {
 // preflight.
 func TestThePairRelayFeatureIsWhatSetupDoes(t *testing.T) {
 	names := features.Names()
-	if names[len(names)-1] != "pair_relay" { // drop this assertion, not the entry, when a later feature is added
-		t.Errorf("the last feature is %q; want pair_relay", names[len(names)-1])
-	}
 	if !slices.Contains(names, "pair_relay") {
 		return
 	}

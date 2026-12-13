@@ -131,6 +131,14 @@ type DBSpec struct {
 	// person may use it, or its password was changed. Without it Apply only
 	// creates the login, or keeps one that works.
 	RotateLogin bool `json:"rotateLogin,omitempty"`
+	// SkipProcedures: Apply creates no Hasavshevet price & stock procedures
+	// (GPRICE_Bulk, GetOnHandStockForSkus) in the database — for a company
+	// whose ERP vendor allows no object of ours in its database (digi-mcp
+	// G-325, maayan 2026-12-13). The connector then only reads with the login
+	// given; /api/priceAndStockHandler fails until the procedures exist, and
+	// prices and stock come from saved queries instead. Feature
+	// skip_procedures.
+	SkipProcedures bool `json:"skipProcedures,omitempty"`
 }
 
 // DBModeNone is DBSpec.Mode for a box without a database.

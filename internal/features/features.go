@@ -90,6 +90,9 @@ var List = []Feature{
 	// plan 103 phase 4: a pairing token may name its relay. digi-mcp hands a CODE@host token only to an installer whose
 	// build lists this.
 	{Name: "pair_relay", Other: "pair CODE@<relay host> (the Hub's name or one label under relay.digitrade-admin.org) writes relay: to link.yaml before the link dials; preflight --relay <name or wss URL>; setup's pairing page and /PAIRCODE= take the token"},
+	// digi-mcp G-325: apply's db.skipProcedures creates no Hasavshevet procedures in the company's database (a vendor
+	// that allows no object of ours there; prices and stock then come from saved queries).
+	{Name: "skip_procedures", Inputs: []string{"apply.db.skipProcedures"}},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.

@@ -758,6 +758,10 @@ func (a *applier) procedures(ctx context.Context, admin Database) error {
 	if a.tgt.ERP != config.ERPHasavshevet || a.loginPlan == loginNone {
 		return nil
 	}
+	if a.s.DB.SkipProcedures {
+		a.step("procedures", false, "skipped: the spec says skipProcedures (nothing created in the database)")
+		return nil
+	}
 	if admin == nil {
 		a.step("procedures", false, "not checked: no administrator was given")
 		return nil
