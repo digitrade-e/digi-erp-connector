@@ -70,6 +70,12 @@ type OrderRequest struct {
 	// today's counter and destination; omitempty keeps a request without it
 	// hashing as before.
 	Rule *DocumentRule `json:",omitempty"`
+
+	// CustomerItemNumbers (DIG-2927, customer_item_number.go): write each
+	// line's own number at this customer (AlterKeys) to line31. false = the
+	// field stays blank, as before; omitempty keeps a request without it
+	// hashing as before.
+	CustomerItemNumbers bool `json:",omitempty"`
 }
 
 // AccountDetails is the caller-supplied form of the account record: the columns
@@ -164,6 +170,9 @@ type Sender struct {
 	// precheck is a test seam for the order pre-check (precheck.go); nil =
 	// the configured database.
 	precheck precheckReader
+	// itemNumbers is a test seam for the customer's item numbers
+	// (customer_item_number.go); nil = the configured database.
+	itemNumbers customerItemNumberReader
 	// retryWait is a test seam for the pause before an import is run again
 	// (import_retry.go); nil = a timer.
 	retryWait func(ctx context.Context, d time.Duration) error
@@ -298,6 +307,11 @@ func (s *Sender) processOrder(ctx context.Context, req OrderRequest, orderNum in
 
 	// 5. Build DOC and PRM content, in the destination's layout
 	hdr, moves := buildIMOVEIN(orderNum, account, req, rate)
+	if req.CustomerItemNumbers && s.layoutFor(folder) == config.OrderFormatLegacy {
+		s.log.Warn(fmt.Sprintf("order %d: the legacy IMOVEIN layout has no field 31; the customer's item numbers are not written", orderNum))
+	} else if req.CustomerItemNumbers {
+		s.addCustomerItemNumbers(ctx, orderNum, hdr.AccountKey, moves)
+	}
 	docBytes, prmBytes, err := render(s.layoutFor(folder), hdr, moves)
 	if err != nil {
 		return nil, notWritten(fmt.Errorf("generate DOC: %w", err))

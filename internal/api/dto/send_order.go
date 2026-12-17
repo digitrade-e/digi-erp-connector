@@ -40,6 +40,12 @@ type SendOrderRequest struct {
 	VatPercent json.RawMessage `json:"vatPercent,omitempty"`
 	Asmahta2   json.RawMessage `json:"asmahta2,omitempty"`
 
+	// CustomerItemNumbers (DIG-2927, optional): true writes each line's own
+	// number at this customer (Hashavshevet's AlterKeys, "מספר חליפי") to
+	// IMOVEIN line31, set per tenant in erp-manager. Absent, null or false =
+	// blank, as before. Raw: true, false or their text.
+	CustomerItemNumbers json.RawMessage `json:"customerItemNumbers,omitempty"`
+
 	// Header (DIG-1315, optional): the order's own Hashavshevet header
 	// details, mapped per tenant in erp-manager. An object whose keys are
 	// exactly SendOrderHeader's (case-sensitive; any other key is a 400);

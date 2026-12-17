@@ -282,7 +282,7 @@ func newSendOrderHandler(queue *hasavshevet.OrderQueue, ordersConfigured bool, v
 // parseDocumentRule reads the documentRule object (plan 087): nil for absent
 // or null; otherwise every key known, given once and in its case, v the
 // number 1, folder and counter non-empty strings, temporary a boolean or its
-// text (parseTemporary; absent or null = false). A *FieldError names "documentRule" or
+// text (parseFlag; absent or null = false). A *FieldError names "documentRule" or
 // "documentRule/<key>"; a value is never echoed.
 func parseDocumentRule(raw json.RawMessage) (*hasavshevet.DocumentRule, *hasavshevet.FieldError) {
 	if len(raw) == 0 || string(raw) == "null" {
@@ -320,7 +320,7 @@ func parseDocumentRule(raw json.RawMessage) (*hasavshevet.DocumentRule, *hasavsh
 			return nil, &hasavshevet.FieldError{Field: "documentRule/" + f.name, Reason: "is required: a key configured on this connector, as a string"}
 		}
 	}
-	t, ok := parseTemporary(in.Temporary)
+	t, ok := parseFlag(in.Temporary)
 	if !ok {
 		return nil, &hasavshevet.FieldError{Field: "documentRule/temporary", Reason: `must be true or false (a JSON boolean, or one of the strings "true", "false", "1", "0")`}
 	}
@@ -328,13 +328,14 @@ func parseDocumentRule(raw json.RawMessage) (*hasavshevet.DocumentRule, *hasavsh
 	return rule, nil
 }
 
-// parseTemporary reads documentRule.temporary (review R8): absent or null is
+// parseFlag reads documentRule.temporary (review R8) and customerItemNumbers
+// (DIG-2927): absent or null is
 // false; a JSON boolean; or — because the B2B casts only INT, FLOAT and
 // BOOLEAN outbound values, and ERP-manager's boolean constant type is BOOL —
 // a string that is exactly "true" or "false" in any case, "1" or "0". It is
 // normalised here: the frozen rule keeps the boolean, so "true" and true are
 // the same rule on a repeat. Anything else is refused, never guessed.
-func parseTemporary(raw json.RawMessage) (temporary, ok bool) {
+func parseFlag(raw json.RawMessage) (on, ok bool) {
 	switch string(raw) {
 	case "", "null", "false":
 		return false, true
@@ -384,6 +385,11 @@ func applyDocumentFields(orderReq *hasavshevet.OrderRequest, req dto.SendOrderRe
 		}
 		orderReq.Asmahta2 = s
 	}
+	on, ok := parseFlag(req.CustomerItemNumbers)
+	if !ok {
+		return &hasavshevet.FieldError{Field: "customerItemNumbers", Reason: "must be true or false"}
+	}
+	orderReq.CustomerItemNumbers = on
 	if err := hasavshevet.ValidateDocumentFields(*orderReq); err != nil {
 		var fe *hasavshevet.FieldError
 		if errors.As(err, &fe) {

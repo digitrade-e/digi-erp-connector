@@ -87,6 +87,7 @@ HTTP POST /api/sendOrder
 | line23   | Quantity           | 10    | **Required, must not be zero**        |
 | line24   | Price              | 10    | originalPrice from request            |
 | line71   | Move details       | 20    | `details[i].note` (DIG-1551), else blank |
+| line31   | Customer's item number | 20 | `customerItemNumbers` (DIG-2927), else blank |
 | line72   | Move warehouse     | 9     | `details[i].warehouse` (DIG-1741), else blank = line12 |
 | line63   | (unused)           | 0     | Skipped per Hasavshevet docs          |
 | line87   | Allocation number  | 250   | Written as empty; Hasavshevet fills   |
@@ -227,6 +228,21 @@ goldens' bytes and hashes as before (omitempty, the DIG-1291 index).
   character is one Windows-1255 byte. Only spaces is refused too.
 - `sendOrderFormat: legacy` has no field 71 (width 0): any note is refused there
   (`ValidateLegacyFit`), never dropped.
+
+### Customer item numbers (DIG-2927)
+
+`customerItemNumbers: true` on the order (off by default) writes each line's own
+number at this customer to line31 (מפתח חליפי, 20 characters), read from
+`dbo.AlterKeys` when the file is built (`customer_item_number.go`).
+
+- The account's own numbers come first, then those of the account it is assigned
+  to (`Accounts.AssignKey`). With several numbers for one item, the first in
+  ascending order is written. Leading zeros are kept.
+- It never stops an order. No number, no database, a failed read (10 s cap), a
+  number over 20 characters or with a character a line note may not carry: the
+  field stays blank, and all but the first are logged.
+- `sendOrderFormat: legacy` has no field 31: nothing is written, and it is logged.
+- Idempotency: the field is `omitempty`, so a request without it hashes as before.
 
 ### Line warehouses (DIG-1741)
 

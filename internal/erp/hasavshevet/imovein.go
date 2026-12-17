@@ -242,6 +242,7 @@ type stockMove struct {
 	DiscountPrc string
 	Unit        string
 	Details     string // line71 פרטים בתנועה: the line's note (DIG-1551), "" = blank
+	AlterNum    string // line31 מפתח חליפי: the customer's own number for the item (DIG-2927), "" = blank
 	WareHouse   string // line72 מחסן בתנועה: the line's warehouse (DIG-1741), "" = blank = the document's
 }
 
@@ -294,7 +295,7 @@ func buildDOCRecord(h stockHeader, m stockMove) []byte {
 	buf.Write(w(m.ItemName, f["line28"]))
 	buf.Write(w(m.Unit, f["line29"]))
 	buf.Write(w("", f["line30"]))
-	buf.Write(w("", f["line31"]))
+	buf.Write(w(m.AlterNum, f["line31"]))
 	buf.Write(w("", f["line32"]))
 	buf.Write(w(m.Packs, f["line33"])) // אריזות / packs
 	buf.Write(w("0", f["line34"]))
