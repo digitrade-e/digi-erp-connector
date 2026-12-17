@@ -17,7 +17,8 @@ import (
 //	address            line6   replaces the account's address
 //	city               line7   replaces the account's city
 //	phone              line35  replaces the account's phone
-//	agent              line11  replaces the account's agent (the agent who sent the order)
+//	agent              line11  replaces the account's agent (the agent who sent the order);
+//	                           an unknown code keeps the account's (sending_agent.go)
 //	extraText1..5      line45..49
 //	extraSum1..3       line50..52
 //	extraNum1..2       line81..82

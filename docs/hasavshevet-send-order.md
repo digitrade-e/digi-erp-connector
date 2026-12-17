@@ -163,7 +163,7 @@ with which value (BFL: delivery note → `extraSum2` = 99, self pickup →
 | `address` | line6 Address | text | 50 / 50 | replaces the account's address |
 | `city` | line7 City | text | 50 / 50 | replaces the account's city |
 | `phone` | line35 Phone | text | 30 / 30 | replaces the account's phone |
-| `agent` | line11 Agent | text | 9 / 9 | replaces the account's agent: the Hashavshevet code of the agent who sent the order |
+| `agent` | line11 Agent | text | 9 / 9 | replaces the account's agent: the Hashavshevet code of the agent who sent the order. Written only when an account or a document in Hashavshevet carries the code; unknown, or not checkable (no database, a failed read): the account's agent stays and the log says why |
 | `extraText1`…`extraText5` | line45…49 | text | 50 / 50 | as sent |
 | `extraSum1`…`extraSum3` | line50…52 | number | 13 / 12 | as sent |
 | `extraNum1`, `extraNum2` | line81, 82 | number | 13 / 12 | as sent |

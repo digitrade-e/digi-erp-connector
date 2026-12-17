@@ -173,6 +173,9 @@ type Sender struct {
 	// itemNumbers is a test seam for the customer's item numbers
 	// (customer_item_number.go); nil = the configured database.
 	itemNumbers customerItemNumberReader
+	// agents is a test seam for the sending agent's check
+	// (sending_agent.go); nil = the configured database.
+	agents agentReader
 	// retryWait is a test seam for the pause before an import is run again
 	// (import_retry.go); nil = a timer.
 	retryWait func(ctx context.Context, d time.Duration) error
@@ -306,6 +309,7 @@ func (s *Sender) processOrder(ctx context.Context, req OrderRequest, orderNum in
 	}
 
 	// 5. Build DOC and PRM content, in the destination's layout
+	req = s.withKnownAgent(ctx, orderNum, req, account.Agent)
 	hdr, moves := buildIMOVEIN(orderNum, account, req, rate)
 	if req.CustomerItemNumbers && s.layoutFor(folder) == config.OrderFormatLegacy {
 		s.log.Warn(fmt.Sprintf("order %d: the legacy IMOVEIN layout has no field 31; the customer's item numbers are not written", orderNum))
