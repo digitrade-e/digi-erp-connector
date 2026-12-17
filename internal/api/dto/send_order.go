@@ -81,6 +81,7 @@ type SendOrderHeader struct {
 	Address           json.RawMessage `json:"address"`           // line6
 	City              json.RawMessage `json:"city"`              // line7
 	Phone             json.RawMessage `json:"phone"`             // line35
+	Agent             json.RawMessage `json:"agent"`             // line11, the agent who sent the order instead of the account's
 	ExtraText1        json.RawMessage `json:"extraText1"`        // line45
 	ExtraText2        json.RawMessage `json:"extraText2"`        // line46
 	ExtraText3        json.RawMessage `json:"extraText3"`        // line47

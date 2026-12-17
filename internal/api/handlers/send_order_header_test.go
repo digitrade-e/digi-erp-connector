@@ -21,7 +21,7 @@ import (
 // IMOVEIN byte spans of the header fields (0-based, end exclusive), from
 // imovein.go's widths.
 var headerSpans = map[string][2]int{
-	"line5": {26, 76}, "line6": {76, 126}, "line7": {126, 176}, "line35": {724, 754},
+	"line5": {26, 76}, "line6": {76, 126}, "line7": {126, 176}, "line11": {205, 214}, "line35": {724, 754},
 	"line45": {1111, 1161}, "line46": {1161, 1211}, "line47": {1211, 1261}, "line48": {1261, 1311},
 	"line49": {1311, 1361}, "line50": {1361, 1374}, "line51": {1374, 1387}, "line52": {1387, 1400},
 	"line81": {2569, 2582}, "line82": {2582, 2595},

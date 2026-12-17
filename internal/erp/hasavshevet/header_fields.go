@@ -17,6 +17,7 @@ import (
 //	address            line6   replaces the account's address
 //	city               line7   replaces the account's city
 //	phone              line35  replaces the account's phone
+//	agent              line11  replaces the account's agent (the agent who sent the order)
 //	extraText1..5      line45..49
 //	extraSum1..3       line50..52
 //	extraNum1..2       line81..82
@@ -50,6 +51,7 @@ type OrderHeader struct {
 	Address           string `json:",omitempty"`
 	City              string `json:",omitempty"`
 	Phone             string `json:",omitempty"`
+	Agent             string `json:",omitempty"`
 	ExtraText1        string `json:",omitempty"`
 	ExtraText2        string `json:",omitempty"`
 	ExtraText3        string `json:",omitempty"`
@@ -68,6 +70,7 @@ var headerFields = []headerField{
 	{"address", 6, headerText, func(h *OrderHeader) *string { return &h.Address }},
 	{"city", 7, headerText, func(h *OrderHeader) *string { return &h.City }},
 	{"phone", 35, headerText, func(h *OrderHeader) *string { return &h.Phone }},
+	{"agent", 11, headerText, func(h *OrderHeader) *string { return &h.Agent }},
 	{"extraText1", 45, headerText, func(h *OrderHeader) *string { return &h.ExtraText1 }},
 	{"extraText2", 46, headerText, func(h *OrderHeader) *string { return &h.ExtraText2 }},
 	{"extraText3", 47, headerText, func(h *OrderHeader) *string { return &h.ExtraText3 }},
@@ -244,6 +247,7 @@ func applyHeader(hdr *stockHeader, h *OrderHeader) {
 	set(&hdr.Address, h.Address, headerText)
 	set(&hdr.City, h.City, headerText)
 	set(&hdr.Phone, h.Phone, headerText)
+	set(&hdr.Agent, h.Agent, headerText)
 	set(&hdr.ExtraText1, h.ExtraText1, headerText)
 	set(&hdr.ExtraText2, h.ExtraText2, headerText)
 	set(&hdr.ExtraText3, h.ExtraText3, headerText)
