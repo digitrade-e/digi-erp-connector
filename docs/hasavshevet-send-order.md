@@ -162,13 +162,14 @@ with which value (BFL: delivery note → `extraSum2` = 99, self pickup →
 | `address` | line6 Address | text | 50 / 50 | replaces the account's address |
 | `city` | line7 City | text | 50 / 50 | replaces the account's city |
 | `phone` | line35 Phone | text | 30 / 30 | replaces the account's phone |
+| `agent` | line11 Agent | text | 9 / 9 | replaces the account's agent: the Hashavshevet code of the agent who sent the order |
 | `extraText1`…`extraText5` | line45…49 | text | 50 / 50 | as sent |
 | `extraSum1`…`extraSum3` | line50…52 | number | 13 / 12 | as sent |
 | `extraNum1`, `extraNum2` | line81, 82 | number | 13 / 12 | as sent |
 
 - **Absent stays today's.** No `header`, `null`, `{}`, or a key that is
   absent, `null` or blank (`""`, spaces only) writes exactly what was written
-  before: the account's value for line5/6/7/35, blank for the extras. Pinned by
+  before: the account's value for line5/6/7/11/35, blank for the extras. Pinned by
   the goldens (`testdata/imovein`, `testdata/imovein-legacy`) and
   `TestHeader_EmptyIsTheGoldenBytes`; a request without `header` hashes as
   before (DIG-1291 replays are not reported as changed).
