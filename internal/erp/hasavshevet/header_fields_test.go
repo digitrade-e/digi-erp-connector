@@ -63,6 +63,7 @@ func renderWith(t *testing.T, format string, req OrderRequest, n int64) []byte {
 	dir := t.TempDir()
 	cfg := config.Config{ERP: config.ERPHasavshevet, SendOrderDir: dir, SendOrderFormat: format}
 	s := NewSender(nil, cfg, NewOrderNumberStore(filepath.Join(dir, "lastOrderNumber.json")), noopLogger{})
+	s.agents = &fakeAgents{known: true}
 	if _, err := s.processOrderWithNumber(context.Background(), req, n); err != nil {
 		t.Fatalf("processOrderWithNumber: %v", err)
 	}

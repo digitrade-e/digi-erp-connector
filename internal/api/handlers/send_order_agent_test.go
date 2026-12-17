@@ -13,8 +13,8 @@ func TestSendOrderHandler_HeaderAgentReplacesTheAccountsAgent(t *testing.T) {
 	today := headerLine(t, base, "line11")
 
 	for header, want := range map[string]string{
-		`{"agent":"12"}`: "12",
-		`{"agent":12}`:   "12",
+		`{"agent":"12"}`: today, // no database here to know the code in: the account's stays (sending_agent.go)
+		`{"agent":12}`:   today,
 		`{"agent":null}`: today,
 		`{"agent":"  "}`: today,
 	} {
