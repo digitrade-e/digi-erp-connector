@@ -77,6 +77,7 @@ internal/
   config/               ← YAML config (atomic write, 0o600); documents.go = the documents block
                           (named counters, typed folders, closed name grammar; plan 087)
   db/                   ← MSSQL pool
+  mssqltest/            ← tests only: a throwaway SQL Server with a synthetic company (docs/development.md)
   erp/hasavshevet/      ← Order pipeline (IMOVEIN, queue, GPRICE) + receipts
                           (KUPAIN, number store, idempotency index, writer);
                           counters.go + document_rule.go = named counters and

@@ -116,3 +116,21 @@ jobs:
             dist/SHA256SUMS
             dist/FEATURES
           retention-days: 14
+
+  # The tests that need a real SQL Server (DIG-2273), on Linux: Windows runners have no Linux containers. The script is
+  # the one a developer runs, so both start the same server the same way; on Windows these tests skip themselves.
+  mssql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test on SQL Server
+        run: scripts/test/mssql.sh
