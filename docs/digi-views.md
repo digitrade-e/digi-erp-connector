@@ -3,8 +3,10 @@
 Digi, the AI sales rep, may read a Hashavshevet company only through views that show it exactly what it may see. This
 page is the command that installs, checks and removes them (`internal/digiviews`, `internal/provision/digi_views_cmd.go`).
 
-**This release ships no views yet**, so `plan`, `apply` and `verify` answer `digi_views_none` and nothing changes on any
-box. The views come with a later release; the route that reads through them is not built.
+**The views are version 0.1.0: not for a company's database yet.** They cover a buyer, and a sales rep acting for one
+customer (`internal/digiviews/shipped.go`; the whole text: `internal/digiviews/testdata/shipped.sql`). Version 1.0.0 comes
+once the employees' views are in and the reads were timed on a database of a real size, so that a company's IT agrees
+once. The route that reads through them is not built, so nothing reads them.
 
 ## What is in the database
 
@@ -17,6 +19,51 @@ box. The views come with a later release; the route that reads through them is n
 The schema, the user and each view carry the extended property `digi_views`, whose value is the catalog's version. The
 views' text is fixed in the connector's release and is the same for every company: this repository is public, so no
 client's names, numbers or choice of columns are in it.
+
+## The views
+
+| View | One row is | Beyond the ERP's own columns |
+|---|---|---|
+| `account_card` | the account: key, name, city | |
+| `account_balance` | the account's balance | |
+| `account_docs` | a document | `is_opposite` 1: a credit note or a return, so its amounts are to be taken off. `before_vat`: the total after the document's discount, before VAT |
+| `account_doc_lines` | a line of such a document, every item | `to_supply`: what an order line still waits for |
+| `account_purchases` | a line of a sale, only items the shop sells | `quantity` and `before_vat` are below zero on an opposite document, so a plain `SUM` is right |
+| `account_cheques` | a cheque on one of the account's receipts | |
+| `account_ledger` | a posted entry of the account card | |
+| `account_open_items` | an entry not matched yet, with what is left | |
+| `items` | an item the shop sells: key, name, group, unit | |
+| `doc_types` | a document type the caller may see, with the company's name for it | `is_opposite` |
+
+- **Left out by the views themselves:** drafts and replaced orders, a cancelled document, and the credit note or return
+  that answers it. Both sides go, so lists and sums are right. A real return stays.
+- **The account card and its open items keep a cancellation's two entries,** as the card the company prints does. Without
+  them the entries would not add up to the balance on a day between the two.
+- **Absent, because nobody has decided to show them:** cost and margin, card notes, the credit limit, stock quantities,
+  guarantees, prices of the item card and the price lists, free-text remarks. A column cut from the answer only could
+  still be filtered and summed on, so such a column is in no view.
+
+### The keys of a read
+
+A read sets these in `SESSION_CONTEXT`, read-only, before it becomes `digi_reader`. **Each one is needed: a view gives no
+row when a key it uses is missing.** What differs between companies is in them, never in the views' text.
+
+| Key | Value |
+|---|---|
+| `digi.account` | the one account. A value longer than an account key, or with a letter the database cannot hold, matches nothing |
+| `digi.views` | the views this caller may read, by name |
+| `digi.doc_types` | the document types this caller may see |
+| `digi.sales_types` | the types a purchase is counted from, credit notes included |
+| `digi.opposite_types` | the types that take goods or money back; empty when the company has none |
+| `digi.item_groups` | the item groups the shop sells. Dummy items are left out anyway |
+
+Lists are comma lists without spaces, at most 4,000 characters. Set a key through an `nvarchar(4000)` variable:
+`sp_set_session_context` refuses the type the Go driver gives an empty text. Refuse a longer list before it is cut.
+
+In a row of another account every column is empty, not only filtered out: the server may try a condition of the caller's
+text before it drops the row, and the message of an error there would carry the value.
+
+A changed view text fails `TestTheShippedText` until the version is raised and `testdata/shipped.sql` is written again.
 
 ## The four actions
 

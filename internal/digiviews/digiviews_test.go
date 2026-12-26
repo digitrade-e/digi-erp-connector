@@ -11,7 +11,7 @@ import (
 	"github.com/digitrade-e/digi-erp-connector/internal/mssqltest"
 )
 
-// sample stands for a release's catalog: the views themselves come with TE.23.
+// sample is a small catalog for the command itself; the shipped views have tests of their own.
 var sample = Catalog{Version: "1.0.0", Views: []View{
 	{"accounts", "CREATE VIEW digi.accounts AS\nSELECT AccountKey, FullName FROM dbo.Accounts"},
 	{"items", "CREATE VIEW digi.items AS\nSELECT ItemKey, ItemName FROM dbo.Items"},
@@ -278,8 +278,8 @@ func TestACatalogIsCheckedBeforeTheDatabase(t *testing.T) {
 	if err := (Catalog{}).Check(); !errors.Is(err, ErrNoViews) {
 		t.Errorf("an empty catalog: %v", err)
 	}
-	// What this release ships is either nothing or installable.
-	if err := Shipped.Check(); err != nil && !errors.Is(err, ErrNoViews) {
+	// What this release ships is installable.
+	if err := Shipped.Check(); err != nil {
 		t.Error(err)
 	}
 }

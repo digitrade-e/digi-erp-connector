@@ -19,7 +19,8 @@ CREATE TABLE dbo.Items (
   Price float NULL,
   Currency varchar(5) NULL,
   SalesUnit varchar(5) NULL,
-  BarCode varchar(20) NULL
+  BarCode varchar(20) NULL,
+  Dumi tinyint NULL
 );
 CREATE TABLE dbo.PriceListNames (
   PriceListID int NOT NULL PRIMARY KEY,
@@ -60,6 +61,8 @@ CREATE TABLE dbo.Stock (
   DueDate datetime NULL,
   TFtal float NULL,
   TFtalVat float NULL,
+  TFtalVatFree float NULL,
+  DiscountPrc float NULL,
   VatPrc float NULL,
   Reference int NULL,
   Remarks varchar(250) NULL,
@@ -72,6 +75,7 @@ CREATE TABLE dbo.StockMoves (
   ID int NOT NULL PRIMARY KEY,
   StockID int NULL,
   DocumentID int NULL,
+  LineNum int NULL,
   ItemKey varchar(20) NULL,
   ItemName varchar(100) NULL,
   Warehouse int NULL,
@@ -102,9 +106,25 @@ CREATE TABLE dbo.JurnalTransMoves (
   SuF float NULL,
   FullMatch tinyint NULL
 );
+CREATE TABLE dbo.Cheqs (
+  ID int NOT NULL PRIMARY KEY,
+  StockID int NULL,
+  AccKey varchar(15) NULL,
+  SuF float NULL,
+  ValueDate datetime NULL,
+  BadCheqFlag tinyint NULL
+);
+CREATE INDEX StockByAccount ON dbo.Stock (AccountKey);
 GO
 CREATE VIEW dbo.vBalItemWarehouse AS
 SELECT m.ItemKey, m.Warehouse, SUM(m.SupplyQuantity * d.StockUpdate) AS ItemWarhBal
 FROM dbo.StockMoves m INNER JOIN dbo.DocumentsDef d ON m.DocumentID = d.DocumentID
 WHERE d.StockUpdate <> 0 AND m.Status = 1
 GROUP BY m.ItemKey, m.Warehouse;
+GO
+-- The vendor's view of what is not matched yet. This one knows whole matches only.
+CREATE VIEW dbo.VOPENJURNALMATCH AS
+SELECT j.TransID AS JTID, m.ID AS JTMID, m.AccountKey AS AACCOUNTKEY, j.ValueDate AS JTVALUEDATE, j.DueDate AS JTDUEDATE,
+  j.Referance AS JTREF, j.TransType AS JTTRANSTYPE, m.DebitCredit AS JTMDEBITCREDIT, m.SuF AS JTMSUF, m.SuF AS OPENSUF
+FROM dbo.JurnalTransMoves m INNER JOIN dbo.JurnalTrans j ON j.TransID = m.TransID
+WHERE m.FullMatch = 0 AND j.Status = 1;

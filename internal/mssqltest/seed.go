@@ -19,6 +19,7 @@ const (
 	DocCredit  = 3  // the invoice's opposite: the journal the other way, stock in
 	DocOrder   = 11 // a customer's order: no journal, no stock
 	DocOpening = 31 // stock in, no journal
+	DocReceipt = 40 // a payment: the journal, no line, and its cheques
 )
 
 // What a row's Status says.
@@ -30,6 +31,15 @@ const (
 
 // SalesAccount is the other side of every invoice in the journal.
 const SalesAccount = "90001"
+
+// CashAccount is the other side of every receipt.
+const CashAccount = "90002"
+
+// What the shop does not sell: a dummy item of a group it sells, and an item of another group. Its groups are 1 to 3.
+const (
+	DummyItem = "IT-901"
+	OtherItem = "IT-902"
+)
 
 // table is one table's rows, in the order they are inserted.
 type table struct {
@@ -49,17 +59,19 @@ func (t *table) add(values ...any) {
 //
 // What a view must get right is in it: a cancelled invoice and the credit note that answers it, a draft that is in no
 // journal, an order replaced by a second document with the same number, two accounts whose keys begin alike, a name in
-// Hebrew with quotes, and a customer with no document at all.
+// Hebrew with quotes, a customer with no document at all, a discount on a whole document, items the shop does not sell,
+// a real return beside the cancellations, and a cheque that is on a cancelled receipt and on the one that replaced it.
 func seed() []*table {
 	r := rand.New(rand.NewPCG(seedNumber, 0))
 	accounts := &table{name: "Accounts", columns: []string{"ID", "AccountKey", "FullName", "SortGroup", "City", "Agent", "Balance", "MaxCredit"}}
-	items := &table{name: "Items", columns: []string{"ID", "ItemKey", "ItemName", "SortGroup", "Price", "Currency", "SalesUnit", "BarCode"}}
+	items := &table{name: "Items", columns: []string{"ID", "ItemKey", "ItemName", "SortGroup", "Price", "Currency", "SalesUnit", "BarCode", "Dumi"}}
 	listNames := &table{name: "PriceListNames", columns: []string{"PriceListID", "PriceListName"}}
 	lists := &table{name: "PriceLists", columns: []string{"ID", "ItemKey", "Price", "CurrencyCode", "PriceListNumber", "DatF"}}
 	notes := &table{name: "ExtraNotes", columns: []string{"ID", "KeF", "Note", "ItemFlag", "NoteID"}}
 	defs := &table{name: "DocumentsDef", columns: []string{"DocumentID", "DocName", "UpdatFJurnal", "SalesDoc", "ForseenOrder", "StockUpdate", "StockInOut"}}
-	stock := &table{name: "Stock", columns: []string{"ID", "DocumentID", "DocNumber", "Status", "AccountKey", "AccountName", "ValueDate", "DueDate", "TFtal", "TFtalVat", "VatPrc", "Reference", "Remarks", "Warehouse", "Agent", "Currency", "DocCancel"}}
-	moves := &table{name: "StockMoves", columns: []string{"ID", "StockID", "DocumentID", "ItemKey", "ItemName", "Warehouse", "Status", "Price", "Quantity", "SupplyQuantity", "DiscountPrc", "TFtal", "BaseMoveID"}}
+	stock := &table{name: "Stock", columns: []string{"ID", "DocumentID", "DocNumber", "Status", "AccountKey", "AccountName", "ValueDate", "DueDate", "TFtal", "TFtalVat", "TFtalVatFree", "DiscountPrc", "VatPrc", "Reference", "Remarks", "Warehouse", "Agent", "Currency", "DocCancel"}}
+	moves := &table{name: "StockMoves", columns: []string{"ID", "StockID", "DocumentID", "LineNum", "ItemKey", "ItemName", "Warehouse", "Status", "Price", "Quantity", "SupplyQuantity", "DiscountPrc", "TFtal", "BaseMoveID"}}
+	cheques := &table{name: "Cheqs", columns: []string{"ID", "StockID", "AccKey", "SuF", "ValueDate", "BadCheqFlag"}}
 	trans := &table{name: "JurnalTrans", columns: []string{"TransID", "TransType", "Referance", "Description", "ValueDate", "DueDate", "Status", "StockID", "suF"}}
 	sides := &table{name: "JurnalTransMoves", columns: []string{"ID", "TransID", "AccountKey", "DebitCredit", "SuF", "FullMatch"}}
 
@@ -67,6 +79,7 @@ func seed() []*table {
 	defs.add(DocCredit, "חשבונית זיכוי", 1, 1, 0, 1, 0)
 	defs.add(DocOrder, "הזמנת לקוח", 0, 1, -1, 0, 1)
 	defs.add(DocOpening, "יתרת פתיחה", 0, 0, 0, 1, 0)
+	defs.add(DocReceipt, "קבלה", 1, 0, 0, 0, 0)
 
 	// 1001 and 10011: one key is the beginning of the other.
 	customers := []struct{ key, name, city string }{
@@ -86,11 +99,13 @@ func seed() []*table {
 	for i := range 12 {
 		p := product{fmt.Sprintf("IT-%03d", i+1), fmt.Sprintf("פריט %d %s", i+1, colours[i%len(colours)]), 500 + r.IntN(20000)}
 		products = append(products, p)
-		items.add(i+1, p.key, p.name, 1+i%3, shekels(p.price), `ש"ח`, "יח", fmt.Sprintf("729000000%04d", i+1))
+		items.add(i+1, p.key, p.name, 1+i%3, shekels(p.price), `ש"ח`, "יח", fmt.Sprintf("729000000%04d", i+1), 0)
 		for list := range 2 {
 			lists.add(len(lists.rows)+1, p.key, shekels(p.price*(100-10*list)/100), `ש"ח`, list+1, Today.AddDate(-1, 0, 0))
 		}
 	}
+	items.add(len(items.rows)+1, DummyItem, "הובלה", 1, 50, `ש"ח`, "יח", nil, 1)
+	items.add(len(items.rows)+1, OtherItem, "ציוד משרדי", 9, 20, `ש"ח`, "יח", nil, 0)
 	listNames.add(1, "מחירון רגיל")
 	listNames.add(2, "מחירון סיטונאי")
 
@@ -105,10 +120,23 @@ func seed() []*table {
 		date                               time.Time
 		lines                              []line
 	}
-	write := func(d *document, cancelled int) {
-		key, name := "", ""
+	products = append(products, product{DummyItem, "הובלה", 5000}, product{OtherItem, "ציוד משרדי", 2000})
+	const sold = 12 // the first ones: the documents the loop makes hold no others
+	post := func(d *document, kind string, sum int, debit, credit string, matched int) {
+		id := len(trans.rows) + 1
+		trans.add(id, kind, d.number, customers[d.customer].name, d.date, d.date.AddDate(0, 1, 0), StatusPosted, d.id, shekels(sum))
+		for side, account := range []string{credit, debit} { // DebitCredit: 0 credit, 1 debit
+			sides.add(len(sides.rows)+1, id, account, side, shekels(sum), matched)
+			balance[account] += sum * (1 - 2*side)
+		}
+	}
+	write := func(d *document, cancelled int) (sum int) {
+		key, name, discount := "", "", 0
 		if d.customer >= 0 {
 			key, name = customers[d.customer].key, customers[d.customer].name
+		}
+		if d.customer == 1 {
+			discount = 10 // on the whole document
 		}
 		net := 0
 		for i := range d.lines {
@@ -121,38 +149,32 @@ func seed() []*table {
 			if l.baseID != 0 {
 				base = l.baseID
 			}
-			moves.add(l.id, d.id, d.kind, p.key, p.name, 1, d.status, shekels(p.price), l.quantity, l.quantity, l.discount, shekels(total), base)
+			moves.add(l.id, d.id, d.kind, i+1, p.key, p.name, 1, d.status, shekels(p.price), l.quantity, l.quantity, l.discount, shekels(total), base)
 		}
-		vat := int(math.Round(float64(net) * 18 / 100))
-		due := d.date.AddDate(0, 1, 0)
-		stock.add(d.id, d.kind, d.number, d.status, key, name, d.date, due, shekels(net), shekels(vat), 18, d.number, "", 1, 1, `ש"ח`, cancelled)
-		if d.status != StatusPosted || (d.kind != DocInvoice && d.kind != DocCredit) {
-			return
+		// The header keeps its lines' sum before its own discount and before VAT, and its total after both.
+		sum = int(math.Round(float64(net*(100-discount)) / 100 * 1.18))
+		stock.add(d.id, d.kind, d.number, d.status, key, name, d.date, d.date.AddDate(0, 1, 0), shekels(sum), shekels(net), 0, discount, 18, d.number, "", 1, 1, `ש"ח`, cancelled)
+		if d.status == StatusPosted && d.kind == DocInvoice {
+			post(d, "חשמ", sum, key, SalesAccount, 0)
 		}
-		sum, id := net+vat, len(trans.rows)+1
-		trans.add(id, "חשמ", d.number, name, d.date, due, StatusPosted, d.id, shekels(sum))
-		debit, credit := key, SalesAccount
-		if d.kind == DocCredit {
-			debit, credit = credit, debit
+		if d.status == StatusPosted && d.kind == DocCredit {
+			post(d, "חשמ", sum, SalesAccount, key, 0)
 		}
-		for side, account := range []string{credit, debit} { // DebitCredit: 0 credit, 1 debit
-			sides.add(len(sides.rows)+1, id, account, side, shekels(sum), 0)
-			balance[account] += sum * (1 - 2*side)
-		}
+		return sum
 	}
-	next := map[int]int{DocInvoice: 5001, DocCredit: 7001, DocOrder: 100001, DocOpening: 1}
+	next := map[int]int{DocInvoice: 5001, DocCredit: 7001, DocOrder: 100001, DocOpening: 1, DocReceipt: 9001}
 	make := func(kind, status, customer int, date time.Time) *document {
 		d := &document{id: len(stock.rows) + 1, kind: kind, number: next[kind], status: status, customer: customer, date: date}
 		next[kind]++
-		first := r.IntN(len(products))
+		first := r.IntN(sold)
 		for i := range 1 + r.IntN(4) {
-			d.lines = append(d.lines, line{item: (first + i) % len(products), quantity: 1 + r.IntN(9), discount: 5 * r.IntN(3)})
+			d.lines = append(d.lines, line{item: (first + i) % sold, quantity: 1 + r.IntN(9), discount: 5 * r.IntN(3)})
 		}
 		return d
 	}
 
 	opening := &document{id: 1, kind: DocOpening, number: next[DocOpening], status: StatusPosted, customer: -1, date: Today.AddDate(-1, 0, 0)}
-	for i := range products {
+	for i := range sold {
 		opening.lines = append(opening.lines, line{item: i, quantity: 1000})
 	}
 	write(opening, 0)
@@ -192,13 +214,35 @@ func seed() []*table {
 		write(make(DocInvoice, StatusDraft, c, Today), 0)
 	}
 
+	// Lines the shop does not sell, beside one it does.
+	mixed := make(DocInvoice, StatusPosted, 0, Today.AddDate(0, 0, -9))
+	mixed.lines = []line{{item: 0, quantity: 10}, {item: sold, quantity: 1}, {item: sold + 1, quantity: 2}}
+	write(mixed, 0)
+	// A real return: a credit note on a line of an invoice that stands.
+	returned := make(DocCredit, StatusPosted, 0, Today.AddDate(0, 0, -5))
+	returned.lines = []line{{item: 0, quantity: 3, baseID: mixed.lines[0].id}}
+	write(returned, 0)
+	// A receipt that was cancelled, and the one that replaced it, with the same cheque; then another customer's, which
+	// came back.
+	for i, c := range []struct{ customer, cancelled, bad int }{{0, 1, 0}, {0, 0, 0}, {1, 0, 1}} {
+		d := &document{id: len(stock.rows) + 1, kind: DocReceipt, number: next[DocReceipt], customer: c.customer, date: Today.AddDate(0, 0, -3)}
+		next[DocReceipt]++
+		key := customers[c.customer].key
+		stock.add(d.id, d.kind, d.number, StatusPosted, key, customers[c.customer].name, d.date, d.date, 100, 0, 0, 0, 18, d.number, "", 1, 1, `ש"ח`, c.cancelled)
+		cheques.add(i+1, d.id, key, 100, Today.AddDate(0, 1, 0), c.bad)
+		if c.cancelled == 0 {
+			post(d, "קבל", 10000, CashAccount, key, i%2)
+		}
+	}
+
 	for i, c := range customers {
 		accounts.add(i+1, c.key, c.name, 1, c.city, 1+i%2, shekels(balance[c.key]), 10000*(i+1))
 		notes.add(i+1, c.key, fmt.Sprintf("הערה %d", i+1), 0, 1)
 	}
 	accounts.add(len(customers)+1, SalesAccount, "הכנסות", 2, "", nil, shekels(balance[SalesAccount]), nil)
+	accounts.add(len(customers)+2, CashAccount, "קופה", 2, "", nil, shekels(balance[CashAccount]), nil)
 
-	return []*table{accounts, items, listNames, lists, notes, defs, stock, moves, trans, sides}
+	return []*table{accounts, items, listNames, lists, notes, defs, stock, moves, trans, sides, cheques}
 }
 
 func shekels(agorot int) float64 { return float64(agorot) / 100 }

@@ -37,9 +37,6 @@ type Catalog struct {
 	Views   []View
 }
 
-// Shipped is this release's catalog. It is empty until the buyer and rep views (TE.23): apply then refuses.
-var Shipped = Catalog{}
-
 var (
 	viewName    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	versionName = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
