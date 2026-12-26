@@ -9,7 +9,11 @@ CREATE TABLE dbo.Accounts (
   City varchar(20) NULL,
   Agent int NULL,
   Balance float NULL,
-  MaxCredit float NULL
+  MaxObligo float NULL,
+  obligoDelivery float NULL,
+  obligolaybuy float NULL,
+  CreditTermsCode int NULL,
+  Dumi tinyint NULL
 );
 CREATE TABLE dbo.Items (
   ID int NOT NULL PRIMARY KEY,

@@ -3,10 +3,9 @@
 Digi, the AI sales rep, may read a Hashavshevet company only through views that show it exactly what it may see. This
 page is the command that installs, checks and removes them (`internal/digiviews`, `internal/provision/digi_views_cmd.go`).
 
-**The views are version 0.1.0: not for a company's database yet.** They cover a buyer, and a sales rep acting for one
-customer (`internal/digiviews/shipped.go`; the whole text: `internal/digiviews/testdata/shipped.sql`). Version 1.0.0 comes
-once the employees' views are in and the reads were timed on a database of a real size, so that a company's IT agrees
-once. The route that reads through them is not built, so nothing reads them.
+**The views are version 0.2.0: not for a company's database yet.** They cover a buyer, a sales rep acting for one
+customer, and an employee (`internal/digiviews/shipped.go`; the whole text: `internal/digiviews/testdata/shipped.sql`). Version 1.0.0 comes
+once the reads were timed on a database of a real size, so that a company's IT agrees once. The route that reads through them is not built, so nothing reads them.
 
 ## What is in the database
 
@@ -21,6 +20,8 @@ views' text is fixed in the connector's release and is the same for every compan
 client's names, numbers or choice of columns are in it.
 
 ## The views
+
+### A buyer, or a rep acting for one customer
 
 | View | One row is | Beyond the ERP's own columns |
 |---|---|---|
@@ -39,9 +40,30 @@ client's names, numbers or choice of columns are in it.
   that answers it. Both sides go, so lists and sums are right. A real return stays.
 - **The account card and its open items keep a cancellation's two entries,** as the card the company prints does. Without
   them the entries would not add up to the balance on a day between the two.
-- **Absent, because nobody has decided to show them:** cost and margin, card notes, the credit limit, stock quantities,
-  guarantees, prices of the item card and the price lists, free-text remarks. A column cut from the answer only could
+- **Absent, because nobody has decided to show them:** cost and margin, card notes, guarantees and free-text remarks,
+  from every view; the credit limit, stock quantities and prices, from these. A column cut from the answer only could
   still be filtered and summed on, so such a column is in no view.
+
+### An employee
+
+| View | One row is | Money |
+|---|---|---|
+| `docs`, `doc_lines` | a customer's document, a line of one | none: no amount, price or discount |
+| `docs_amounts`, `doc_lines_amounts` | the same | totals, prices, discounts. A line's `before_vat` is below zero on an opposite document |
+| `cheques` | a cheque on a customer's receipt | yes |
+| `customers` | a customer: name, group, city, agent and terms codes | none |
+| `customers_amounts` | the same customer | the balance |
+| `customers_credit` | the same customer | the balance, the credit limit and what counts against it |
+| `ledger`, `open_items` | a posted entry, an entry not matched yet | yes |
+| `prices` | an item's price on an allowed list, from a date on | yes |
+| `stock` | an item the shop sells, in one warehouse | none |
+| `doc_type_counts` | a document type: a hash of its name and flags, and its documents in the last year | none, and no document |
+
+`items` and `doc_types` serve employees too. Documents, cancellations and the books follow the same rules as above. A
+document's `Reference` is left out: it is the number of the document it was built on, whose type may not be allowed.
+
+An employee reads customers only: accounts of the groups in `digi.population` that are no dummies. Suppliers, banks and
+the company's own accounts are in the same table, and no key opens them.
 
 ### The keys of a read
 
@@ -50,7 +72,9 @@ row when a key it uses is missing.** What differs between companies is in them, 
 
 | Key | Value |
 |---|---|
-| `digi.account` | the one account. A value longer than an account key, or with a letter the database cannot hold, matches nothing |
+| `digi.account` | the one account. A value longer than an account key, or with a letter the database cannot hold, matches nothing. In the employees' views `*` is every customer: it is said, so a lost key closes the read |
+| `digi.population` | the account groups that are customers (employees' views) |
+| `digi.price_lists` | the price lists this caller may see (employees' views). To the ERP a cost list is a price list like any other: leave it out here |
 | `digi.views` | the views this caller may read, by name |
 | `digi.doc_types` | the document types this caller may see |
 | `digi.sales_types` | the types a purchase is counted from, credit notes included |

@@ -35,6 +35,12 @@ const SalesAccount = "90001"
 // CashAccount is the other side of every receipt.
 const CashAccount = "90002"
 
+// Accounts with an invoice that are no customers: a supplier, of another group, and a dummy of the customers' group (1).
+const (
+	SupplierAccount = "5001"
+	DummyAccount    = "9999"
+)
+
 // What the shop does not sell: a dummy item of a group it sells, and an item of another group. Its groups are 1 to 3.
 const (
 	DummyItem = "IT-901"
@@ -60,10 +66,10 @@ func (t *table) add(values ...any) {
 // What a view must get right is in it: a cancelled invoice and the credit note that answers it, a draft that is in no
 // journal, an order replaced by a second document with the same number, two accounts whose keys begin alike, a name in
 // Hebrew with quotes, a customer with no document at all, a discount on a whole document, items the shop does not sell,
-// a real return beside the cancellations, and a cheque that is on a cancelled receipt and on the one that replaced it.
+// a real return beside the cancellations, accounts that are no customers, and a cheque that is on a cancelled receipt and on the one that replaced it.
 func seed() []*table {
 	r := rand.New(rand.NewPCG(seedNumber, 0))
-	accounts := &table{name: "Accounts", columns: []string{"ID", "AccountKey", "FullName", "SortGroup", "City", "Agent", "Balance", "MaxCredit"}}
+	accounts := &table{name: "Accounts", columns: []string{"ID", "AccountKey", "FullName", "SortGroup", "City", "Agent", "Balance", "MaxObligo", "obligoDelivery", "obligolaybuy", "CreditTermsCode", "Dumi"}}
 	items := &table{name: "Items", columns: []string{"ID", "ItemKey", "ItemName", "SortGroup", "Price", "Currency", "SalesUnit", "BarCode", "Dumi"}}
 	listNames := &table{name: "PriceListNames", columns: []string{"PriceListID", "PriceListName"}}
 	lists := &table{name: "PriceLists", columns: []string{"ID", "ItemKey", "Price", "CurrencyCode", "PriceListNumber", "DatF"}}
@@ -82,12 +88,16 @@ func seed() []*table {
 	defs.add(DocReceipt, "קבלה", 1, 0, 0, 0, 0)
 
 	// 1001 and 10011: one key is the beginning of the other.
-	customers := []struct{ key, name, city string }{
+	customers := []struct {
+		key, name, city string
+	}{
 		{"1001", `לקוח "אלף" בע"מ`, "חיפה"},
 		{"10011", "לקוח בית", "חיפה"},
 		{"1002", "Customer's Three", "תל אביב"},
 		{"1003", "לקוח דלת", "אילת"},
 		{"1004", "לקוח ללא מסמכים", ""},
+		{SupplierAccount, "ספק", "חולון"},
+		{DummyAccount, "חשבון דמה", ""},
 	}
 	balance := map[string]int{}
 	type product struct {
@@ -235,12 +245,23 @@ func seed() []*table {
 		}
 	}
 
+	for _, c := range []int{5, 6} {
+		write(make(DocInvoice, StatusPosted, c, Today.AddDate(0, 0, -7)), 0)
+	}
+
 	for i, c := range customers {
-		accounts.add(i+1, c.key, c.name, 1, c.city, 1+i%2, shekels(balance[c.key]), 10000*(i+1))
+		group, dummy := 1, 0
+		if c.key == SupplierAccount {
+			group = 3
+		}
+		if c.key == DummyAccount {
+			dummy = 1
+		}
+		accounts.add(i+1, c.key, c.name, group, c.city, 1+i%2, shekels(balance[c.key]), 10000*(i+1), 0, 0, 1, dummy)
 		notes.add(i+1, c.key, fmt.Sprintf("הערה %d", i+1), 0, 1)
 	}
-	accounts.add(len(customers)+1, SalesAccount, "הכנסות", 2, "", nil, shekels(balance[SalesAccount]), nil)
-	accounts.add(len(customers)+2, CashAccount, "קופה", 2, "", nil, shekels(balance[CashAccount]), nil)
+	accounts.add(len(customers)+1, SalesAccount, "הכנסות", 2, "", nil, shekels(balance[SalesAccount]), nil, nil, nil, nil, 0)
+	accounts.add(len(customers)+2, CashAccount, "קופה", 2, "", nil, shekels(balance[CashAccount]), nil, nil, nil, nil, 0)
 
 	return []*table{accounts, items, listNames, lists, notes, defs, stock, moves, trans, sides, cheques}
 }

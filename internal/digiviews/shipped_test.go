@@ -46,6 +46,9 @@ func TestTheShippedText(t *testing.T) {
 // A column nobody has decided to show is in no view: these are the ones the plan's open questions name.
 func TestUndecidedColumnsAreAbsent(t *testing.T) {
 	for _, v := range Shipped.Views {
+		if !strings.HasPrefix(v.Name, "account_") && v.Name != "items" && v.Name != "doc_types" {
+			continue // the employees' have a rule of their own
+		}
 		columns, _, _ := strings.Cut(v.SQL, "\nFROM ")
 		for _, hidden := range []string{"MaxObligo", "MaxCredit", "obligo", "Cost", "Margin", "Note", "Remarks", "ITEMWARHBAL", "Warehouse", "i.Price", "Agent", "Description"} {
 			if strings.Contains(strings.ToLower(columns), strings.ToLower(hidden)) {
@@ -59,6 +62,28 @@ func TestUndecidedColumnsAreAbsent(t *testing.T) {
 		}
 	}
 }
+
+// The lower rung holds no money: neither a column's name nor what it is made of.
+func TestTheDetailsVariantsHoldNoMoney(t *testing.T) {
+	details := []string{"docs", "doc_lines", "customers", "stock", "items"}
+	for _, v := range Shipped.Views {
+		columns, _, _ := strings.Cut(v.SQL, "\nFROM ")
+		money := false
+		for _, word := range []string{"TFtal", "Price", "Discount", "Vat", "SuF", "Balance", "obligo", "FullMatch", "ExtraSum", "before_vat", "is_opposite", "Currency"} {
+			money = money || strings.Contains(strings.ToLower(columns), strings.ToLower(word))
+		}
+		if slices.Contains(details, v.Name) == money && v.Name != "account_card" && v.Name != "doc_type_counts" {
+			t.Errorf("%s: money is %v", v.Name, money)
+		}
+		// The number of the document it was built on, which may be of a type the caller may not see.
+		if !strings.HasPrefix(v.Name, "account_") && strings.Contains(columns, "Reference") {
+			t.Errorf("%s shows the base document's number", v.Name)
+		}
+	}
+}
+
+// general is the views that hold no one account's rows.
+var general = []string{"items", "doc_types", "prices", "stock", "doc_type_counts"}
 
 // company is a test database with the shipped views, and the connector's own login.
 type company struct {
@@ -79,7 +104,8 @@ func shipped(t *testing.T) company {
 	return company{d, own}
 }
 
-// keys is a whole session for one account: every view, every document type, the groups the shop sells.
+// keys is a whole session for one account: every view, every document type, the groups the shop sells, the customers'
+// group, one price list of the two.
 func keys(account string) map[string]string {
 	var all []string
 	for _, v := range Shipped.Views {
@@ -88,6 +114,7 @@ func keys(account string) map[string]string {
 	return map[string]string{
 		KeyAccount: account, KeyViews: strings.Join(all, ","), KeyDocTypes: "1,3,11,31,40",
 		KeySalesTypes: "1,3", KeyOppositeTypes: "3", KeyItemGroups: "1,2,3",
+		KeyPopulation: "1", KeyPriceLists: "1",
 	}
 }
 
@@ -167,6 +194,17 @@ func TestEachViewHoldsTheAccountsOwnRowsOnly(t *testing.T) {
 		"account_open_items": `SELECT CAST(TransID AS nvarchar(20)) FROM dbo.JurnalTransMoves WHERE AccountKey = '%[1]s' AND FullMatch = 0`,
 		"items":              `SELECT ItemKey FROM dbo.Items WHERE ItemKey NOT LIKE 'IT-9%%'`,
 		"doc_types":          `SELECT CAST(DocumentID AS nvarchar(20)) FROM dbo.DocumentsDef`,
+		"customers":          `SELECT AccountKey FROM dbo.Accounts WHERE AccountKey = '%[1]s'`,
+		"open_items":         `SELECT CAST(ID AS nvarchar(20)) FROM dbo.JurnalTransMoves WHERE AccountKey = '%[1]s' AND FullMatch = 0`,
+		"prices":             `SELECT CAST(ID AS nvarchar(20)) FROM dbo.PriceLists WHERE PriceListNumber = 1`,
+		"stock":              `SELECT ItemKey FROM dbo.vBalItemWarehouse WHERE ItemKey NOT LIKE 'IT-9%%'`,
+		"doc_type_counts":    `SELECT CAST(DocumentID AS nvarchar(20)) FROM dbo.DocumentsDef`,
+	}
+	for name, same := range map[string]string{
+		"docs": "account_docs", "docs_amounts": "account_docs", "doc_lines": "account_doc_lines", "doc_lines_amounts": "account_doc_lines",
+		"cheques": "account_cheques", "ledger": "account_ledger", "customers_amounts": "customers", "customers_credit": "customers",
+	} {
+		want[name] = want[same]
 	}
 	for _, v := range Shipped.Views {
 		q, ok := want[v.Name]
@@ -174,7 +212,7 @@ func TestEachViewHoldsTheAccountsOwnRowsOnly(t *testing.T) {
 			t.Errorf("%s has no test", v.Name)
 			continue
 		}
-		general := !strings.HasPrefix(v.Name, "account_")
+		general := slices.Contains(general, v.Name)
 		seen := map[string]string{}
 		for _, account := range []string{"1001", "10011", "1002"} {
 			rows := texts(t, c.DB, strings.ReplaceAll(strings.ReplaceAll(q, "%[1]s", account), "%%", "%"))
@@ -192,7 +230,7 @@ func TestEachViewHoldsTheAccountsOwnRowsOnly(t *testing.T) {
 			if !slices.Equal(got, rows) {
 				t.Errorf("%s for %s: %q, want %q", v.Name, account, got, rows)
 			}
-			if len(got) == 0 && (v.Name != "account_cheques" || account != "1002") {
+			if len(got) == 0 && (!strings.HasSuffix(v.Name, "cheques") || account != "1002") {
 				t.Errorf("%s for %s is empty: the test shows nothing", v.Name, account)
 			}
 			for _, row := range whole {
@@ -204,7 +242,7 @@ func TestEachViewHoldsTheAccountsOwnRowsOnly(t *testing.T) {
 		}
 		// A key that is no account of the company, a longer one that begins like one, and an empty one, which the
 		// company's own opening stock has.
-		for _, nobody := range []string{"1999", "1001           1", "1001%", "", " "} {
+		for _, nobody := range []string{"1999", "1001           1", "1001%", "", " ", "**", "*,1001"} {
 			if got := c.read(t, keys(nobody), fmt.Sprintf(oneRow, v.Name)); len(got) != 0 && !general {
 				t.Errorf("%s for the account %q gives %d rows", v.Name, nobody, len(got))
 			}
@@ -215,12 +253,16 @@ func TestEachViewHoldsTheAccountsOwnRowsOnly(t *testing.T) {
 func TestAMissingKeyGivesNoRow(t *testing.T) {
 	t.Parallel()
 	c := shipped(t)
+	documents := []string{"docs", "docs_amounts", "doc_lines", "doc_lines_amounts", "cheques"}
+	employees := append(slices.Clone(documents), "customers", "customers_amounts", "customers_credit", "ledger", "open_items")
 	needs := map[string][]string{
-		KeyAccount:       {"account_card", "account_balance", "account_docs", "account_doc_lines", "account_purchases", "account_cheques", "account_ledger", "account_open_items"},
-		KeyDocTypes:      {"account_docs", "account_doc_lines", "account_purchases", "account_cheques", "doc_types"},
-		KeyOppositeTypes: {"account_docs", "account_doc_lines", "account_purchases", "account_cheques"},
+		KeyAccount:       append([]string{"account_card", "account_balance", "account_docs", "account_doc_lines", "account_purchases", "account_cheques", "account_ledger", "account_open_items"}, employees...),
+		KeyDocTypes:      append([]string{"account_docs", "account_doc_lines", "account_purchases", "account_cheques", "doc_types"}, documents...),
+		KeyOppositeTypes: append([]string{"account_docs", "account_doc_lines", "account_purchases", "account_cheques"}, documents...),
 		KeySalesTypes:    {"account_purchases"},
-		KeyItemGroups:    {"account_purchases", "items"},
+		KeyItemGroups:    {"account_purchases", "items", "stock"},
+		KeyPopulation:    employees,
+		KeyPriceLists:    {"prices"},
 	}
 	for _, v := range Shipped.Views {
 		needs[KeyViews] = append(needs[KeyViews], v.Name)
@@ -260,6 +302,119 @@ func TestACallerReadsTheViewsItIsGiven(t *testing.T) {
 	}
 	if got := c.read(t, with("1001", KeyDocTypes, "11"), "SELECT DISTINCT DocumentID FROM digi.account_docs"); !slices.Equal(got, []string{"11"}) {
 		t.Errorf("only orders: %q", got)
+	}
+}
+
+// Every customer, and nobody else: a supplier's invoice, a dummy account's and the company's own accounts stay out.
+func TestAnEmployeeReadsTheCustomers(t *testing.T) {
+	t.Parallel()
+	c := shipped(t)
+	const customers = `(SELECT AccountKey FROM dbo.Accounts WHERE SortGroup = 1 AND Dumi = 0)`
+	docs := `s.Status = 1 AND s.AccountKey IN ` + customers + ` AND s.ID NOT IN ` + cancelled
+	lines := `SELECT CAST(m.ID AS nvarchar(20)) FROM dbo.StockMoves m JOIN dbo.Stock s ON s.ID = m.StockID WHERE ` + docs
+	want := map[string]string{
+		"docs":              `SELECT CAST(s.ID AS nvarchar(20)) FROM dbo.Stock s WHERE ` + docs,
+		"docs_amounts":      `SELECT CAST(s.ID AS nvarchar(20)) FROM dbo.Stock s WHERE ` + docs,
+		"doc_lines":         lines,
+		"doc_lines_amounts": lines,
+		"cheques":           `SELECT CAST(q.ID AS nvarchar(20)) FROM dbo.Cheqs q JOIN dbo.Stock s ON s.ID = q.StockID WHERE ` + docs,
+		"customers":         `SELECT AccountKey FROM dbo.Accounts WHERE AccountKey IN ` + customers,
+		"customers_amounts": `SELECT AccountKey FROM dbo.Accounts WHERE AccountKey IN ` + customers,
+		"customers_credit":  `SELECT AccountKey FROM dbo.Accounts WHERE AccountKey IN ` + customers,
+		"ledger":            `SELECT CAST(ID AS nvarchar(20)) FROM dbo.JurnalTransMoves WHERE AccountKey IN ` + customers,
+		"open_items":        `SELECT CAST(ID AS nvarchar(20)) FROM dbo.JurnalTransMoves WHERE FullMatch = 0 AND AccountKey IN ` + customers,
+	}
+	for name, q := range want {
+		rows := texts(t, c.DB, q)
+		var got []string
+		c.as(t, keys(AllCustomers), func(conn *sql.Conn) {
+			r, err := conn.QueryContext(t.Context(), "SELECT TOP (0) * FROM digi."+name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			columns, _ := r.Columns()
+			_ = r.Close()
+			got = texts(t, conn, "SELECT CAST("+columns[0]+" AS nvarchar(20)) FROM digi."+name)
+		})
+		if !slices.Equal(got, rows) || len(rows) == 0 {
+			t.Errorf("%s: %d rows, want %d", name, len(got), len(rows))
+		}
+		// One account that is no customer is not opened by its own key.
+		for _, other := range []string{mssqltest.SupplierAccount, mssqltest.DummyAccount, mssqltest.SalesAccount} {
+			if got := c.read(t, keys(other), fmt.Sprintf(oneRow, name)); len(got) != 0 {
+				t.Errorf("%s for %s: %d rows", name, other, len(got))
+			}
+		}
+	}
+	// "Every customer" is a word of the employees' views only.
+	for _, v := range Shipped.Views {
+		if strings.HasPrefix(v.Name, "account_") {
+			if got := c.read(t, keys(AllCustomers), fmt.Sprintf(oneRow, v.Name)); len(got) != 0 {
+				t.Errorf("%s for every customer: %d rows", v.Name, len(got))
+			}
+		}
+	}
+	if got := c.read(t, with(AllCustomers, KeyDocTypes, "11"), "SELECT DISTINCT DocumentID FROM digi.docs_amounts UNION SELECT DISTINCT DocumentID FROM digi.doc_lines"); !slices.Equal(got, []string{"11"}) {
+		t.Errorf("only orders: %q", got)
+	}
+	// Amounts of the lines, against the ERP's own headers: net, less the credit notes.
+	const net = `CAST(CAST(SUM(%s) AS decimal(12, 2)) AS nvarchar(20)) FROM `
+	sold := texts(t, c.DB, `SELECT `+fmt.Sprintf(net, "CASE DocumentID WHEN 1 THEN 1 ELSE -1 END * TFtalVat * (1 - DiscountPrc / 100)")+`dbo.Stock WHERE Status = 1 AND DocumentID IN (1, 3) AND AccountKey IN `+customers)
+	for _, from := range []string{fmt.Sprintf(net, "before_vat") + `digi.doc_lines_amounts`, fmt.Sprintf(net, "CASE is_opposite WHEN 1 THEN -before_vat ELSE before_vat END") + `digi.docs_amounts`} {
+		if got := c.read(t, with(AllCustomers, KeyDocTypes, "1,3"), "SELECT "+from); !slices.Equal(got, sold) {
+			t.Errorf("sold %q by %s, want %q", got, from, sold)
+		}
+	}
+	run(t, c.DB.DB, `UPDATE dbo.Accounts SET Dumi = NULL WHERE Dumi = 0`)
+	if got := c.read(t, keys(AllCustomers), "SELECT AccountKey FROM digi.customers"); len(got) != 5 {
+		t.Errorf("customers with an empty dummy flag: %q", got)
+	}
+}
+
+// The nightly check sees a type that is new, renamed or used, and no document.
+func TestTheTypeCounts(t *testing.T) {
+	t.Parallel()
+	c := shipped(t)
+	only := map[string]string{KeyViews: "doc_type_counts"}
+	read := func() map[string][2]string {
+		out := map[string][2]string{}
+		c.as(t, only, func(conn *sql.Conn) {
+			r, err := conn.QueryContext(t.Context(), "SELECT * FROM digi.doc_type_counts")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = r.Close() }()
+			for r.Next() {
+				var id, hash, count string
+				if err := r.Scan(&id, &hash, &count); err != nil {
+					t.Fatal(err)
+				}
+				out[id] = [2]string{hash, count}
+			}
+			if err := r.Err(); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return out
+	}
+	// The year is the server's own, not the seed's: put one document today and one well before.
+	run(t, c.DB.DB, `UPDATE dbo.Stock SET ValueDate = '20000101'`, `UPDATE dbo.Stock SET ValueDate = GETDATE() WHERE ID IN (SELECT TOP (3) ID FROM dbo.Stock WHERE DocumentID = 1)`)
+	before := read()
+	if len(before) != 5 || before["1"][1] != "3" || before["11"][1] != "0" || len(before["1"][0]) != 64 {
+		t.Fatalf("the counts: %v", before)
+	}
+	run(t, c.DB.DB, `UPDATE dbo.DocumentsDef SET DocName = N'other' WHERE DocumentID = 1`,
+		`UPDATE dbo.DocumentsDef SET UpdatFJurnal = 9 WHERE DocumentID = 3`, `UPDATE dbo.DocumentsDef SET SalesDoc = 9 WHERE DocumentID = 11`,
+		`UPDATE dbo.DocumentsDef SET StockInOut = 9 WHERE DocumentID = 31`, `UPDATE dbo.DocumentsDef SET ForseenOrder = 9 WHERE DocumentID = 40`)
+	after := read()
+	for id := range before {
+		if before[id][0] == after[id][0] {
+			t.Errorf("a change of type %s does not show", id)
+		}
+	}
+	run(t, c.DB.DB, `UPDATE dbo.DocumentsDef SET StockUpdate = 9 WHERE DocumentID = 1`)
+	if again := read(); again["1"][0] == after["1"][0] || again["3"] != after["3"] {
+		t.Error("the hash of the stock flag, or of a type nobody changed")
 	}
 }
 
@@ -335,8 +490,8 @@ func TestAnErrorTellsNothingOfAnotherAccount(t *testing.T) {
 	t.Parallel()
 	c := shipped(t)
 	for _, v := range Shipped.Views {
-		if !strings.HasPrefix(v.Name, "account_") {
-			continue
+		if v.Name == "doc_type_counts" {
+			continue // every type's row is the caller's
 		}
 		c.as(t, keys("1002"), func(conn *sql.Conn) {
 			r, err := conn.QueryContext(t.Context(), "SELECT TOP (0) * FROM digi."+v.Name)
@@ -423,8 +578,12 @@ func TestRareRows(t *testing.T) {
 		`UPDATE dbo.JurnalTrans SET Status = 0 WHERE TransID = (SELECT MIN(TransID) FROM dbo.JurnalTransMoves WHERE AccountKey = '1001')`,
 		`UPDATE dbo.JurnalTransMoves SET SuF = 0 WHERE ID = (SELECT MAX(ID) FROM dbo.JurnalTransMoves WHERE AccountKey = '1001' AND FullMatch = 0)`)
 	one("cheques", `SELECT CAST(SuF AS nvarchar(20)) FROM digi.account_cheques`, "100")
+	one("an employee's cheques", `SELECT CAST(SuF AS nvarchar(20)) FROM digi.cheques`, "100")
+	if got := c.read(t, keys("1002"), `SELECT CAST(SuF AS nvarchar(20)) FROM digi.cheques`); len(got) != 0 {
+		t.Errorf("the cheque's payer sees it on another's receipt: %q", got)
+	}
 	one("before VAT", `SELECT TOP (1) CAST(before_vat AS nvarchar(20)) FROM digi.account_docs WHERE DocumentID = 1 ORDER BY ID DESC`, "60")
-	for view, rule := range map[string]string{"account_ledger": "1 = 1", "account_open_items": "m.FullMatch = 0 AND m.SuF <> 0"} {
+	for view, rule := range map[string]string{"account_ledger": "1 = 1", "ledger": "1 = 1", "account_open_items": "m.FullMatch = 0 AND m.SuF <> 0", "open_items": "m.FullMatch = 0 AND m.SuF <> 0"} {
 		want := texts(t, c.DB, `SELECT CAST(COUNT(*) AS nvarchar(20)) FROM dbo.JurnalTransMoves m JOIN dbo.JurnalTrans j ON j.TransID = m.TransID WHERE j.Status = 1 AND m.AccountKey = '1001' AND `+rule)
 		one(view, "SELECT CAST(COUNT(*) AS nvarchar(20)) FROM digi."+view, want[0])
 	}
