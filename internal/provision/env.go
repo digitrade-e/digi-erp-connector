@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"database/sql"
 	"net"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/digitrade-e/digi-erp-connector/internal/config"
+	"github.com/digitrade-e/digi-erp-connector/internal/digiviews"
 	"github.com/digitrade-e/digi-erp-connector/internal/erp/hasavshevet"
 	"github.com/digitrade-e/digi-erp-connector/internal/platform/autostart"
 	"github.com/digitrade-e/digi-erp-connector/internal/platform/dataacl"
@@ -118,6 +120,8 @@ type Database interface {
 	// ReaderProof reads this login's own permissions (digi-mcp G-327): what it may do beyond reading, on the server,
 	// in the connection's database, on its objects and in every other database it can open. Fixed reads only.
 	ReaderProof(ctx context.Context) (ReaderProof, error)
+	// SQL is the connection itself, for the digi-views command (internal/digiviews).
+	SQL() *sql.DB
 	Close() error
 }
 
@@ -284,6 +288,8 @@ type Env struct {
 	// service (review m7: daemonAt). NewEnv's reads the service's process and the TCP table; nil checks nothing
 	// (tests that do not model the TCP table).
 	DaemonAt func(addr string) error
+	// Views are the Digi views the digi-views command works with: digiviews.Shipped, or a test's.
+	Views digiviews.Catalog
 }
 
 // staleGrace: the daemon writes config.yaml itself just after its first start
@@ -319,6 +325,7 @@ func NewEnv(sys System) Env {
 			return net.DefaultResolver.LookupIP(ctx, "ip", host)
 		},
 		DaemonAt: func(addr string) error { return daemonAt(sys, addr) },
+		Views:    digiviews.Shipped,
 	}
 }
 

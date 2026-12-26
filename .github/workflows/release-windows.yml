@@ -84,6 +84,15 @@ jobs:
             echo "dist/FEATURES is empty or holds a line that is not a feature name"; cat dist/FEATURES; exit 1
           fi
           (cd dist && sha256sum FEATURES >> SHA256SUMS)
+          # The Digi views of this build (docs/digi-views.md), for those who write reads for them. They only grow: a
+          # release that takes one away from the release before is not published (DIG-2280).
+          before=$(git describe --tags --abbrev=0 --match 'v*' "${VERSION}^")
+          if git cat-file -e "$before:internal/digiviews/manifest.json" 2>/dev/null; then
+            git show "$before:internal/digiviews/manifest.json" > dist/views-before.json
+            go run ./cmd/connector-views -against dist/views-before.json
+          fi
+          go run ./cmd/connector-views > dist/DIGI_VIEWS.json
+          (cd dist && sha256sum DIGI_VIEWS.json >> SHA256SUMS)
 
       # The upgrade over the link runs this setup as LocalSystem (plan 086 review m11). Inno Setup 6.5.0 and later put
       # its temporary folder in the private C:\Windows\SystemTemp there (GetTempPath2), not the C:\Windows\Temp users
@@ -126,6 +135,7 @@ jobs:
             dist/digi-erp-connector-setup-*.exe
             dist/SHA256SUMS
             dist/FEATURES
+            dist/DIGI_VIEWS.json
           generate_release_notes: true
           body: |
             **Make this release installable by digi-mcp** — the team key's holder, in a terminal:

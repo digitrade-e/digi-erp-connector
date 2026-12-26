@@ -32,7 +32,7 @@ binaries.
 
 ## Tests
 
-Table-driven, standard library only. `t.TempDir()` for the filesystem, `httptest`
+Table-driven, standard library only (and a real SQL Server for the few that need one, below). `t.TempDir()` for the filesystem, `httptest`
 for HTTP, `t.Setenv("PROGRAMDATA", …)` to redirect the data directory so a test can
 never touch a real installation.
 
@@ -58,6 +58,28 @@ One test is environment-gated and skips by default:
 `MIGRATED_QUERIES_PATH=<file> go test -run TestMigratedFileParses ./internal/queries`
 validates that a real `queries.json` parses.
 
+### On a real SQL Server
+
+```bash
+scripts/test/mssql.sh                  # Linux or macOS with Docker, about 30 s once the image is there
+scripts/test/mssql.sh -run ExecuteAs   # the arguments go to go test
+```
+
+`internal/mssqltest` gives a test its own database with a small Hashavshevet company in it: `d := mssqltest.New(t)`, and
+`d.Login(grants…)` for a login that is no sysadmin, as the connector's is on a box. The script starts a throwaway SQL
+Server in Docker and removes it; CI's `mssql` job runs the same script. Without it these tests skip. A new package with
+such tests goes into the script's `PACKAGES`.
+
+- **This repository is public.** `schema.sql` holds the vendor's tables with the columns a test needs, and `seed.go`
+  invents every row from a fixed seed. No client's names, notes, numbers or choice of columns, ever.
+- **The rows are pinned** by `testdata/hashes.txt`. After a meant change of the seed: `scripts/test/mssql.sh -update`.
+- **It writes only to a throwaway server:** SQL Server on Linux, with no database but the tests' own. Anything else is
+  refused before the first write.
+- **`EXECUTE AS … WITH NO REVERT` needs a batch with no parameter.** The driver sends a statement with one through
+  `sp_executesql`, where the server refuses it. Set the session context first, then switch the user in a call of its own.
+- **Discard a connection that switched its user** (`conn.Raw` returning `driver.ErrBadConn`): `Close` hands it back to
+  the pool as it is.
+
 ### Coverage, honestly
 
 The order pipeline (`erp/hasavshevet/send_order.go`) is the largest and least
@@ -72,11 +94,11 @@ a change against a real SAP database with `cmd/sap-price-check`
 
 ## CI
 
-Two workflows, both required reading if you change the release process:
+Three workflows, required reading if you change the release process:
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `ci` | every push and pull request | gofmt check, vet, build, test — on `windows-latest` |
+| `ci` | every push and pull request | gofmt check, vet, build, test — on `windows-latest`; the tests on a real SQL Server — on `ubuntu-latest` |
 | `auto-tag` | push to `main` | creates the next patch tag |
 | `release-windows` | `auto-tag` completing | **vet + test**, then builds both binaries, compiles the Inno Setup installer, publishes the release |
 

@@ -97,6 +97,8 @@ var List = []Feature{
 	// login — behind the link too — only once the box proved, with it, that it reads and nothing else (apply --check,
 	// apply; verify's db.reader again).
 	{Name: "reader_login", Inputs: []string{"verify.db.reader"}, Other: "behind the link apply takes skipProcedures with the client's own login once it is proved read-only (login_not_read_only otherwise)"},
+	// plan 101 TE.22 (DIG-2274): the views Digi reads the company database through (docs/digi-views.md).
+	{Name: "digi_views", Other: "the box's own command digi-views plan|apply|verify|remove, the daemon's nightly check of the views, state's digiViews"},
 }
 
 // NameShape is a feature name as digi-mcp reads one from FEATURES.

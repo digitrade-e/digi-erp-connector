@@ -16,6 +16,7 @@
 | know what the backend needs back before a release can ship | [connector-adaptation-plan.md](connector-adaptation-plan.md) |
 | run the database and the ERP folder on different servers | [deployment-topologies.md](deployment-topologies.md) |
 | understand price/stock per ERP | [price-and-stock.md](price-and-stock.md) |
+| install or check the views Digi reads through | [digi-views.md](digi-views.md) |
 | send orders into Hasavshevet | [hasavshevet-send-order.md](hasavshevet-send-order.md) |
 | prove a release before a client's first live order (byte-compare with the legacy, upgrade/downgrade rehearsal) | [order-cutover-proof.md](order-cutover-proof.md) |
 | write card-payment receipts into Hasavshevet | [hasavshevet-send-receipt.md](hasavshevet-send-receipt.md) |
@@ -34,6 +35,7 @@
 - [configuration.md](configuration.md) — every `config.yaml` key, defaults, secrets, file layout
 - [saved-queries.md](saved-queries.md) — the data-access model: CRUD, parameter binding, execution limits, trust model
 - [price-and-stock.md](price-and-stock.md) — `POST /api/priceAndStockHandler` per ERP
+- [digi-views.md](digi-views.md) — the `digi-views` command: a schema of read-only views in the company database
 - [hasavshevet-send-order.md](hasavshevet-send-order.md) — the order pipeline and the IMOVEIN file format
 - [order-cutover-proof.md](order-cutover-proof.md) — DIG-1304: `imovein-compare` (real legacy files vs the connector, byte for byte) and `connector-rehearsal` (counter and index across an upgrade or downgrade)
 - [hasavshevet-send-receipt.md](hasavshevet-send-receipt.md) — `POST /api/sendReceipt`: the KUPAIN receipt, numbering and its seed, idempotency, recovery, import models, open questions

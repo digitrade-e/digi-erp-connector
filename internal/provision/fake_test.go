@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -505,6 +506,7 @@ func (c fakeConn) ReaderProof(context.Context) (ReaderProof, error) {
 	return ReaderProof{Database: "erp_db", Objects: 640, Findings: c.db.readerFindings}, nil
 }
 func (c fakeConn) Close() error { return nil }
+func (c fakeConn) SQL() *sql.DB { return nil } // digi-views is tested on a real server
 func (c fakeConn) EnsureProcedures(context.Context) ([]hasavshevet.ProcedureResult, error) {
 	c.db.mu.Lock()
 	defer c.db.mu.Unlock()

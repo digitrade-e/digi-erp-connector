@@ -1,0 +1,941 @@
+{
+ "format": 1,
+ "version": "0.2.0",
+ "sha256": "7e232c913829600cd6e09ba7fce58755c65d1311d2d437d81530346033349f84",
+ "schema": "digi",
+ "reader": "digi_reader",
+ "views": [
+  {
+   "name": "account_card",
+   "sha256": "ddcea79e88805abebb574c34a469c745628af9a9e252ba72ffbce3703a430096",
+   "keys": [
+    "digi.account",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "FullName",
+     "type": "varchar(50)"
+    },
+    {
+     "name": "City",
+     "type": "varchar(20)"
+    }
+   ]
+  },
+  {
+   "name": "account_balance",
+   "sha256": "646ef9328dba42675766524353e84fa55c3ba460804a6f19530232bd279518ed",
+   "keys": [
+    "digi.account",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "Balance",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "account_docs",
+   "sha256": "3e239854ca6897e250daaa9c39d8b2601868de53948da399d8e8735861a2695d",
+   "keys": [
+    "digi.account",
+    "digi.doc_types",
+    "digi.opposite_types",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "DocumentID",
+     "type": "int"
+    },
+    {
+     "name": "DocNumber",
+     "type": "int"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "DueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "Reference",
+     "type": "int"
+    },
+    {
+     "name": "Currency",
+     "type": "varchar(5)"
+    },
+    {
+     "name": "is_opposite",
+     "type": "int"
+    },
+    {
+     "name": "TFtal",
+     "type": "float"
+    },
+    {
+     "name": "before_vat",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "account_doc_lines",
+   "sha256": "3874613fd6bd17a0c69e80dd409af6c90bd71779e1d5a1fdafb2cf1ff4872820",
+   "keys": [
+    "digi.account",
+    "digi.doc_types",
+    "digi.opposite_types",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "StockID",
+     "type": "int"
+    },
+    {
+     "name": "DocumentID",
+     "type": "int"
+    },
+    {
+     "name": "LineNum",
+     "type": "int"
+    },
+    {
+     "name": "ItemKey",
+     "type": "varchar(20)"
+    },
+    {
+     "name": "ItemName",
+     "type": "varchar(100)"
+    },
+    {
+     "name": "Quantity",
+     "type": "float"
+    },
+    {
+     "name": "Price",
+     "type": "float"
+    },
+    {
+     "name": "DiscountPrc",
+     "type": "float"
+    },
+    {
+     "name": "TFtal",
+     "type": "float"
+    },
+    {
+     "name": "to_supply",
+     "type": "float"
+    },
+    {
+     "name": "BaseMoveID",
+     "type": "int"
+    }
+   ]
+  },
+  {
+   "name": "account_purchases",
+   "sha256": "958412cad0aea89c706a8604afc0a1ebfc5b49bfaf0080b40bfd1dff24c12528",
+   "keys": [
+    "digi.account",
+    "digi.doc_types",
+    "digi.item_groups",
+    "digi.opposite_types",
+    "digi.sales_types",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "StockID",
+     "type": "int"
+    },
+    {
+     "name": "DocumentID",
+     "type": "int"
+    },
+    {
+     "name": "DocNumber",
+     "type": "int"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "ItemKey",
+     "type": "varchar(20)"
+    },
+    {
+     "name": "ItemName",
+     "type": "varchar(100)"
+    },
+    {
+     "name": "SortGroup",
+     "type": "int"
+    },
+    {
+     "name": "quantity",
+     "type": "float"
+    },
+    {
+     "name": "before_vat",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "account_cheques",
+   "sha256": "c561ea1b2631c8f8759d0dbf60a7112ab79f45c77c3edd4321accd110919482a",
+   "keys": [
+    "digi.account",
+    "digi.doc_types",
+    "digi.opposite_types",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "StockID",
+     "type": "int"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "SuF",
+     "type": "float"
+    },
+    {
+     "name": "BadCheqFlag",
+     "type": "tinyint"
+    }
+   ]
+  },
+  {
+   "name": "account_ledger",
+   "sha256": "e794dd58fc27db1634ebd5dbb095a06f85f9ef70a99e388b4115726e39040b4b",
+   "keys": [
+    "digi.account",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "TransID",
+     "type": "int"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "DueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "Referance",
+     "type": "int"
+    },
+    {
+     "name": "TransType",
+     "type": "varchar(5)"
+    },
+    {
+     "name": "DebitCredit",
+     "type": "tinyint"
+    },
+    {
+     "name": "SuF",
+     "type": "float"
+    },
+    {
+     "name": "FullMatch",
+     "type": "tinyint"
+    }
+   ]
+  },
+  {
+   "name": "account_open_items",
+   "sha256": "d8b38e5b2505ae25afaf34bfa0442cde488037b8d76ee02533f2e2d4d6f1c297",
+   "keys": [
+    "digi.account",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "JTID",
+     "type": "int"
+    },
+    {
+     "name": "JTVALUEDATE",
+     "type": "datetime"
+    },
+    {
+     "name": "JTDUEDATE",
+     "type": "datetime"
+    },
+    {
+     "name": "JTREF",
+     "type": "int"
+    },
+    {
+     "name": "JTTRANSTYPE",
+     "type": "varchar(5)"
+    },
+    {
+     "name": "JTMDEBITCREDIT",
+     "type": "tinyint"
+    },
+    {
+     "name": "JTMSUF",
+     "type": "float"
+    },
+    {
+     "name": "OPENSUF",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "items",
+   "sha256": "7fc2e5d2d279f3d688ed1fbcb2f80b2609e4c962a06267140a58073d80640623",
+   "keys": [
+    "digi.item_groups",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ItemKey",
+     "type": "varchar(20)"
+    },
+    {
+     "name": "ItemName",
+     "type": "varchar(100)"
+    },
+    {
+     "name": "SortGroup",
+     "type": "int"
+    },
+    {
+     "name": "SalesUnit",
+     "type": "varchar(5)"
+    }
+   ]
+  },
+  {
+   "name": "doc_types",
+   "sha256": "0dd80afde10b2f9c70bfbadbe71e4ced84ac5fe75ee48153d906ec4242ed8697",
+   "keys": [
+    "digi.doc_types",
+    "digi.opposite_types",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "DocumentID",
+     "type": "int"
+    },
+    {
+     "name": "DocName",
+     "type": "varchar(50)"
+    },
+    {
+     "name": "is_opposite",
+     "type": "int"
+    }
+   ]
+  },
+  {
+   "name": "docs",
+   "sha256": "afeb77011a4cf2c81c66f743ddb904d8472bf81fe0e49f38c4792549d9b81fe2",
+   "keys": [
+    "digi.account",
+    "digi.doc_types",
+    "digi.opposite_types",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "DocumentID",
+     "type": "int"
+    },
+    {
+     "name": "DocNumber",
+     "type": "int"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "DueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "FullName",
+     "type": "varchar(50)"
+    },
+    {
+     "name": "Agent",
+     "type": "int"
+    }
+   ]
+  },
+  {
+   "name": "docs_amounts",
+   "sha256": "bc8f2b42bec344bdb48cb482a2bd9578271306e358a100b82a713cfae7710eed",
+   "keys": [
+    "digi.account",
+    "digi.doc_types",
+    "digi.opposite_types",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "DocumentID",
+     "type": "int"
+    },
+    {
+     "name": "DocNumber",
+     "type": "int"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "DueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "FullName",
+     "type": "varchar(50)"
+    },
+    {
+     "name": "Agent",
+     "type": "int"
+    },
+    {
+     "name": "is_opposite",
+     "type": "int"
+    },
+    {
+     "name": "Currency",
+     "type": "varchar(5)"
+    },
+    {
+     "name": "DiscountPrc",
+     "type": "float"
+    },
+    {
+     "name": "VatPrc",
+     "type": "float"
+    },
+    {
+     "name": "TFtal",
+     "type": "float"
+    },
+    {
+     "name": "before_vat",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "doc_lines",
+   "sha256": "eaee399e45d982ab58e15aa9827f51ae3b46073d0242aca40d91dc2ba083be85",
+   "keys": [
+    "digi.account",
+    "digi.doc_types",
+    "digi.opposite_types",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "StockID",
+     "type": "int"
+    },
+    {
+     "name": "DocumentID",
+     "type": "int"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "LineNum",
+     "type": "int"
+    },
+    {
+     "name": "ItemKey",
+     "type": "varchar(20)"
+    },
+    {
+     "name": "ItemName",
+     "type": "varchar(100)"
+    },
+    {
+     "name": "Quantity",
+     "type": "float"
+    },
+    {
+     "name": "to_supply",
+     "type": "float"
+    },
+    {
+     "name": "BaseMoveID",
+     "type": "int"
+    }
+   ]
+  },
+  {
+   "name": "doc_lines_amounts",
+   "sha256": "0acaca33863e80c85567e34186cbb61c7d2b533344268a2aeffd5dcb67f660d1",
+   "keys": [
+    "digi.account",
+    "digi.doc_types",
+    "digi.opposite_types",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "StockID",
+     "type": "int"
+    },
+    {
+     "name": "DocumentID",
+     "type": "int"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "LineNum",
+     "type": "int"
+    },
+    {
+     "name": "ItemKey",
+     "type": "varchar(20)"
+    },
+    {
+     "name": "ItemName",
+     "type": "varchar(100)"
+    },
+    {
+     "name": "Quantity",
+     "type": "float"
+    },
+    {
+     "name": "to_supply",
+     "type": "float"
+    },
+    {
+     "name": "BaseMoveID",
+     "type": "int"
+    },
+    {
+     "name": "Price",
+     "type": "float"
+    },
+    {
+     "name": "DiscountPrc",
+     "type": "float"
+    },
+    {
+     "name": "TFtal",
+     "type": "float"
+    },
+    {
+     "name": "before_vat",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "cheques",
+   "sha256": "b2e1a6d01dada94d497f0914ce8838be387c576ec04a368b536d96c3ef9e151b",
+   "keys": [
+    "digi.account",
+    "digi.doc_types",
+    "digi.opposite_types",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "StockID",
+     "type": "int"
+    },
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "SuF",
+     "type": "float"
+    },
+    {
+     "name": "BadCheqFlag",
+     "type": "tinyint"
+    }
+   ]
+  },
+  {
+   "name": "customers",
+   "sha256": "33842014424b0fa7b1eb11c50eda95517cfcaf0d45bb987ffbbd666fe63f9d7b",
+   "keys": [
+    "digi.account",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "FullName",
+     "type": "varchar(50)"
+    },
+    {
+     "name": "SortGroup",
+     "type": "int"
+    },
+    {
+     "name": "City",
+     "type": "varchar(20)"
+    },
+    {
+     "name": "Agent",
+     "type": "int"
+    },
+    {
+     "name": "CreditTermsCode",
+     "type": "int"
+    }
+   ]
+  },
+  {
+   "name": "customers_amounts",
+   "sha256": "dab3eab71bfe2b7ce1a8fab0ee2a563770e8edabba8c4a5c4b529790c66add92",
+   "keys": [
+    "digi.account",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "FullName",
+     "type": "varchar(50)"
+    },
+    {
+     "name": "Balance",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "customers_credit",
+   "sha256": "8b3338e2a9e97e6fc65d7fbf2153b23407d1ba330175ac5e0525f80597658ca0",
+   "keys": [
+    "digi.account",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "FullName",
+     "type": "varchar(50)"
+    },
+    {
+     "name": "Balance",
+     "type": "float"
+    },
+    {
+     "name": "MaxObligo",
+     "type": "float"
+    },
+    {
+     "name": "obligoDelivery",
+     "type": "float"
+    },
+    {
+     "name": "obligolaybuy",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "ledger",
+   "sha256": "d829d3c7b02def0b3e26a67d5d6a5fe195bb6be6b5a429656c27beeffb6e75d4",
+   "keys": [
+    "digi.account",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "TransID",
+     "type": "int"
+    },
+    {
+     "name": "ValueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "DueDate",
+     "type": "datetime"
+    },
+    {
+     "name": "Referance",
+     "type": "int"
+    },
+    {
+     "name": "TransType",
+     "type": "varchar(5)"
+    },
+    {
+     "name": "DebitCredit",
+     "type": "tinyint"
+    },
+    {
+     "name": "SuF",
+     "type": "float"
+    },
+    {
+     "name": "FullMatch",
+     "type": "tinyint"
+    }
+   ]
+  },
+  {
+   "name": "open_items",
+   "sha256": "bf3e4cfe595cd58f9f0c8a7d74acf849fcb9984cee79c5aae1b27758c4ddb1c7",
+   "keys": [
+    "digi.account",
+    "digi.population",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "JTMID",
+     "type": "int"
+    },
+    {
+     "name": "AccountKey",
+     "type": "varchar(15)"
+    },
+    {
+     "name": "JTID",
+     "type": "int"
+    },
+    {
+     "name": "JTVALUEDATE",
+     "type": "datetime"
+    },
+    {
+     "name": "JTDUEDATE",
+     "type": "datetime"
+    },
+    {
+     "name": "JTREF",
+     "type": "int"
+    },
+    {
+     "name": "JTTRANSTYPE",
+     "type": "varchar(5)"
+    },
+    {
+     "name": "JTMDEBITCREDIT",
+     "type": "tinyint"
+    },
+    {
+     "name": "JTMSUF",
+     "type": "float"
+    },
+    {
+     "name": "OPENSUF",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "prices",
+   "sha256": "fb2addb3b84028427233e2c77ae0e3abf776e06a09f3a843e19b79d20e6bb0e0",
+   "keys": [
+    "digi.price_lists",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ID",
+     "type": "int"
+    },
+    {
+     "name": "PriceListNumber",
+     "type": "int"
+    },
+    {
+     "name": "PriceListName",
+     "type": "varchar(50)"
+    },
+    {
+     "name": "ItemKey",
+     "type": "varchar(20)"
+    },
+    {
+     "name": "Price",
+     "type": "float"
+    },
+    {
+     "name": "CurrencyCode",
+     "type": "varchar(5)"
+    },
+    {
+     "name": "DatF",
+     "type": "datetime"
+    }
+   ]
+  },
+  {
+   "name": "stock",
+   "sha256": "6ede2c08d33696ba7c60024e5c08bc4b7de757743181c9e16736fd36d3152027",
+   "keys": [
+    "digi.item_groups",
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "ItemKey",
+     "type": "varchar(20)"
+    },
+    {
+     "name": "ItemName",
+     "type": "varchar(100)"
+    },
+    {
+     "name": "Warehouse",
+     "type": "int"
+    },
+    {
+     "name": "on_hand",
+     "type": "float"
+    }
+   ]
+  },
+  {
+   "name": "doc_type_counts",
+   "sha256": "20e9633109e0c883221f5ba33620b411da46b4ee17fae93a32c0b9c56b3b2d32",
+   "keys": [
+    "digi.views"
+   ],
+   "columns": [
+    {
+     "name": "DocumentID",
+     "type": "int"
+    },
+    {
+     "name": "definition_hash",
+     "type": "varchar(64)"
+    },
+    {
+     "name": "year_count",
+     "type": "int"
+    }
+   ]
+  }
+ ]
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/digitrade-e/digi-erp-connector/internal/auth"
 	"github.com/digitrade-e/digi-erp-connector/internal/config"
 	"github.com/digitrade-e/digi-erp-connector/internal/db"
+	"github.com/digitrade-e/digi-erp-connector/internal/digiviews"
 	"github.com/digitrade-e/digi-erp-connector/internal/erp/hasavshevet"
 	"github.com/digitrade-e/digi-erp-connector/internal/formatfloor"
 	"github.com/digitrade-e/digi-erp-connector/internal/logger"
@@ -45,8 +46,8 @@ type serverApp struct {
 	dbPassStr   string
 	orderQueue  *hasavshevet.OrderQueue
 	queueCancel context.CancelFunc
-	// guardCancel stops the folder guard's background reads (plan 087
-	// review R3).
+	// guardCancel stops the background reads: the folder guard's (plan 087
+	// review R3) and the nightly check of the Digi views.
 	guardCancel context.CancelFunc
 	// receiptWriter is nil when receipts are not configured. Stop closes it,
 	// releasing the receipt data-directory lock for the next process.
@@ -234,6 +235,10 @@ func (a *serverApp) Start() error {
 	guardCtx, guardCancel := context.WithCancel(context.Background())
 	a.guardCancel = guardCancel
 	go guard.Run(guardCtx)
+	if dbConn != nil && cfg.ERP == config.ERPHasavshevet {
+		// The views Digi reads through, checked at the start and every night (plan 101 TE.22); state reports it.
+		go digiviews.Nightly(guardCtx, paths.DataDir(), dbConn, digiviews.Shipped, logSvc)
+	}
 
 	queryStorePath := filepath.Join(paths.DataDir(), "queries.json")
 	queryStore, err := queries.NewStore(queryStorePath)
