@@ -49,7 +49,7 @@ const AllCustomers = "*"
 // for everyone cost and margin, card notes, guarantees and a document's free-text remarks; for a buyer and a rep also
 // the credit limit, stock quantities and every price rule.
 //
-// A changed text needs a new version: testdata/shipped.sql holds the text of this one.
+// A changed text needs a new version: testdata/shipped.sql holds the text of this one, and manifest.json its columns.
 var Shipped = Catalog{Version: "0.2.0", Views: []View{
 	masked("account_card", "dbo.Accounts AS a", "a.AccountKey = "+account,
 		"a.AccountKey", "a.FullName", "a.City"),

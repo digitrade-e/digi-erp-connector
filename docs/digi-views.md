@@ -87,7 +87,17 @@ Lists are comma lists without spaces, at most 4,000 characters. Set a key throug
 In a row of another account every column is empty, not only filtered out: the server may try a condition of the caller's
 text before it drops the row, and the message of an error there would carry the value.
 
-A changed view text fails `TestTheShippedText` until the version is raised and `testdata/shipped.sql` is written again.
+### Changing the views
+
+- Raise the version in `shipped.go`, then `scripts/test/mssql.sh -update` writes the text (`testdata/shipped.sql`) and the
+  manifest (`manifest.json`). The tests fail until both match.
+- **The views only grow.** CI refuses a view or a column that is gone, a column of another type, a key a view newly needs
+  or no longer reads, and a changed text under an old version. The reads and the boxes are upgraded apart, so a box must
+  answer yesterday's reads. Before 1.0.0 only the last rule holds.
+
+Every release publishes the manifest as `DIGI_VIEWS.json`, listed in `SHA256SUMS`: the version, a hash of the whole text,
+and per view its hash, its columns with their types and the keys it needs. `go run ./cmd/connector-views` prints it. The
+types are those of the test company's tables, which follow the vendor's.
 
 ## The four actions
 

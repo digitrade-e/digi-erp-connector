@@ -86,6 +86,8 @@ jobs:
             echo "dist/FEATURES is empty or holds a line that is not a feature name"; cat dist/FEATURES; exit 1
           fi
           (cd dist && sha256sum FEATURES >> SHA256SUMS)
+          go run ./cmd/connector-views > dist/DIGI_VIEWS.json
+          (cd dist && sha256sum DIGI_VIEWS.json >> SHA256SUMS)
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
@@ -115,6 +117,7 @@ jobs:
             dist/digi-erp-connector-setup-*.exe
             dist/SHA256SUMS
             dist/FEATURES
+            dist/DIGI_VIEWS.json
           retention-days: 14
 
   # The tests that need a real SQL Server (DIG-2273), on Linux: Windows runners have no Linux containers. The script is
@@ -134,3 +137,16 @@ jobs:
 
       - name: Test on SQL Server
         run: scripts/test/mssql.sh
+
+      # A read written for the views on main must still work (DIG-2280). main itself is checked by the release, against
+      # the tag before.
+      - name: The Digi views only grow
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin main
+          if git cat-file -e FETCH_HEAD:internal/digiviews/manifest.json 2>/dev/null; then
+            git show FETCH_HEAD:internal/digiviews/manifest.json > "$RUNNER_TEMP/views.json"
+            go run ./cmd/connector-views -against "$RUNNER_TEMP/views.json"
+          else
+            echo "main has no views yet"
+          fi
