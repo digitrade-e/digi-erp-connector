@@ -14,7 +14,7 @@ A Go application providing a local HTTP REST API gateway between the main app an
 Three binaries:
 - **`digi-erp-connectord`** — background daemon / Windows service; runs the REST API server
 - **`digi-erp-connector`** — Windows-only native UI (`walk` library) for config management and service control
-- **`digi-erp-connector-provision`** — headless discover / apply / options / verify / restore, and (plan 086) auth / db / service / firewall-remove / daemon / receipts / orders / receipt-seed, and (plan 087) counters / documents / folder-acl, and masofon-profile, JSON in and out, secrets on stdin only; what digi-mcp runs over WinRM (Digitrade plan 068) or through the link's fixed command set (`internal/link/commands.go`; `docs/provisioning.md`, `docs/link.md`)
+- **`digi-erp-connector-provision`** — headless discover / apply / options / verify / restore, and (plan 086) auth / db / service / firewall-remove / daemon / receipts / orders / receipt-seed, and (plan 087) counters / documents / folder-acl, and masofon-profile, and digi-views (`docs/digi-views.md`), JSON in and out, secrets on stdin only; what digi-mcp runs over WinRM (Digitrade plan 068) or through the link's fixed command set (`internal/link/commands.go`; `docs/provisioning.md`, `docs/link.md`)
 
 **Supported ERPs:** Hasavshevet (complete), SAP (price/stock: engine `sap-pricing-v2`, `docs/price-and-stock.md`), Priority (not implemented)
 **Primary target OS:** Windows. Linux supported for daemon only.
@@ -77,6 +77,8 @@ internal/
   config/               ← YAML config (atomic write, 0o600); documents.go = the documents block
                           (named counters, typed folders, closed name grammar; plan 087)
   db/                   ← MSSQL pool
+  digiviews/            ← the views Digi reads a company through: plan / apply / verify / remove, the
+                          nightly check (docs/digi-views.md)
   mssqltest/            ← tests only: a throwaway SQL Server with a synthetic company (docs/development.md)
   erp/hasavshevet/      ← Order pipeline (IMOVEIN, queue, GPRICE) + receipts
                           (KUPAIN, number store, idempotency index, writer);

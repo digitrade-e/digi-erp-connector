@@ -61,7 +61,7 @@ validates that a real `queries.json` parses.
 ### On a real SQL Server
 
 ```bash
-scripts/test/mssql.sh                  # Linux or macOS with Docker, about 10 s once the image is there
+scripts/test/mssql.sh                  # Linux or macOS with Docker, about 30 s once the image is there
 scripts/test/mssql.sh -run ExecuteAs   # the arguments go to go test
 ```
 

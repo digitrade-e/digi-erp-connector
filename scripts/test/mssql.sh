@@ -11,7 +11,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 IMAGE="mcr.microsoft.com/mssql/server:2022-latest@sha256:4402d880dd4c34bfa7d8705e56a86cd6c88da80a1f6bbbe741f999e76264a090"
-PACKAGES=(./internal/mssqltest/) # add a package here when its tests call mssqltest.New
+PACKAGES=(./internal/mssqltest/ ./internal/digiviews/ ./internal/provision/) # add a package here when its tests call mssqltest.New
+if [ "${1:-}" = -update ]; then PACKAGES=(./internal/mssqltest/); fi # the others do not know the flag
 
 MSSQL_TEST_PASSWORD="Aa1!$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 export MSSQL_TEST_PASSWORD

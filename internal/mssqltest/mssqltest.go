@@ -80,7 +80,19 @@ func (d *DB) Login(grants ...string) (user string, pool *sql.DB) {
 	d.t.Helper()
 	user, password := "digi_login_"+random(d.t), "Aa1!"+random(d.t)
 	exec(d.t, d.DB, "CREATE LOGIN "+user+" WITH PASSWORD = '"+password+"', DEFAULT_DATABASE = "+d.Name)
-	d.t.Cleanup(func() { exec(d.t, d.DB, "DROP LOGIN "+user) })
+	d.t.Cleanup(func() {
+		// The server may still be ending the connections the test just closed, and drops no login that has one.
+		for try := 0; ; try++ {
+			_, err := d.Exec("DROP LOGIN " + user)
+			if err == nil {
+				return
+			}
+			if try == 40 {
+				d.t.Fatalf("DROP LOGIN %s: %v", user, err)
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	})
 	exec(d.t, d.DB, "CREATE USER "+user+" FOR LOGIN "+user)
 	for _, grant := range grants {
 		exec(d.t, d.DB, strings.ReplaceAll(grant, "{user}", user))

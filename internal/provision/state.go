@@ -24,6 +24,7 @@ import (
 
 	"github.com/digitrade-e/digi-erp-connector/internal/buildinfo"
 	"github.com/digitrade-e/digi-erp-connector/internal/config"
+	"github.com/digitrade-e/digi-erp-connector/internal/digiviews"
 	"github.com/digitrade-e/digi-erp-connector/internal/erp/hasavshevet"
 	"github.com/digitrade-e/digi-erp-connector/internal/link"
 	"github.com/digitrade-e/digi-erp-connector/internal/platform/autostart"
@@ -96,7 +97,10 @@ type StateResult struct {
 	TLS            *StateTLS            `json:"tls,omitempty"`
 	Link           StateLink            `json:"link"`
 	Disk           StateDisk            `json:"disk"`
-	Errors         []string             `json:"errors,omitempty"`
+	// DigiViews: the views Digi reads through, applied from this box, and the last check of them (nightly, and at the
+	// daemon's start). Absent when none were applied. No check, or one that is not ok, means nothing reads through them.
+	DigiViews *digiviews.Record `json:"digiViews,omitempty"`
+	Errors    []string          `json:"errors,omitempty"`
 }
 
 // StateWritableFolder is one folder others can write to (config.WriteFolder):
@@ -493,6 +497,9 @@ func State(ctx context.Context, env Env, in StateInput) (*StateResult, error) {
 		res.TLS = tlsState(cfg.TLS.CertFile, env.Now())
 	}
 	res.Link = linkState(dir)
+	if res.DigiViews, err = digiViewsState(dir); err != nil {
+		res.Errors = append(res.Errors, err.Error())
+	}
 	res.Disk = StateDisk{Path: dir}
 	if free, total, err := diskSpace(dir); err != nil {
 		res.Disk.Error = err.Error()

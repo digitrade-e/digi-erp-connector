@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,6 +51,8 @@ const Usage = `usage:
   digi-erp-connector-provision inflight [--check] --spec -   resolve one unfinished order or receipt index entry as failed or done (the check shows it)
   digi-erp-connector-provision folder-acl [--check] --spec - lock down a document folder (only administrators, SYSTEM and trusted writers write), or restore what a lock-down recorded
   digi-erp-connector-provision masofon-profile [--check] --spec - write a Masofon import profile (masofon.ini lines + BAT beside has.exe) for the connector's order file; the user is checked first
+  digi-erp-connector-provision digi-views <plan|verify> show what apply would run, or check the views Digi reads the company database through (the connector's own login)
+  digi-erp-connector-provision digi-views <apply|remove> --spec - install or remove them (stdin: {"admin":{"user","password"}}, an owner of the database, used once)
   digi-erp-connector-provision verify [--spec -]        check the running connector (stdin: optional expectations)
   digi-erp-connector-provision restore <changeSet> [--assume-idle] [--accept-unreadable=N]
   digi-erp-connector-provision state [--spec -]         read the box's state: services, order queue, counters, indexes, TLS, link.yaml, disk (read-only; stdin {} or empty; {"importUser":"<login>"} checks a Hashavshevet user; {"documentCodes":true} reads the company's document codes)
@@ -305,6 +308,21 @@ func Run(ctx context.Context, env Env, args []string, stdin io.Reader) (out []by
 			return envelope(cmd, nil, r, nil), ExitRefused
 		}
 		result, err = ApplyMasofonProfile(ctx, env, in, check)
+	case "digi-views": // plan 101 TE.22 (digi_views_cmd.go)
+		if len(rest) == 0 || !slices.Contains([]string{DigiViewsPlan, DigiViewsApply, DigiViewsVerify, DigiViewsRemove}, rest[0]) {
+			return []byte(Usage + "\n"), ExitUsage
+		}
+		var in DigiViewsInput
+		if ok, u := readSpecFlag(rest[1:]); !u {
+			return []byte(Usage + "\n"), ExitUsage
+		} else if ok {
+			var r *Refusal
+			if in, r = DecodeDigiViews(stdin); r != nil {
+				return envelope(cmd, nil, r, nil), ExitRefused
+			}
+		}
+		secrets = append(secrets, in.secrets()...)
+		result, err = DigiViews(ctx, env, rest[0], in)
 	case "counters", "documents", "folder-acl":
 		check := len(rest) > 0 && rest[0] == "--check"
 		if check {
