@@ -221,6 +221,7 @@ func TestBuildMasofonBat_Refusals(t *testing.T) {
 		"oracle":       {MasofonBatProject{`C:\Hash7\wizora.prj`, `x`}, "digi.bat"},
 		"server quote": {MasofonBatProject{`C:\Hash7\wizsql.prj`, `x" & calc`}, "digi.bat"},
 		"server pct":   {MasofonBatProject{`C:\Hash7\wizsql.prj`, `%x%`}, "digi.bat"},
+		"server dash":  {MasofonBatProject{`C:\Hash7\wizsql.prj`, `-pother`}, "digi.bat"},
 		"dir amp":      {MasofonBatProject{`C:\a&b\wizsql.prj`, `x`}, "digi.bat"},
 		"bat name":     {MasofonBatProject{`C:\Hash7\wizsql.prj`, `x`}, "di gi.bat"},
 		"bat ext":      {MasofonBatProject{`C:\Hash7\wizsql.prj`, `x`}, "digi.cmd"},
@@ -229,7 +230,12 @@ func TestBuildMasofonBat_Refusals(t *testing.T) {
 			t.Errorf("%s: built", name)
 		}
 	}
-	if _, err := BuildMasofonBat(MasofonBatProject{`C:\Hash7\wizsql.prj`, `srv\WIZSOFT,1433`}, "digi.bat"); err != nil {
-		t.Errorf("a server with a port refused: %v", err)
+	for _, server := range []string{`srv\WIZSOFT,1433`, `ERP-SQL\WIZSOFT,50000`, `.\WIZSOFT`} {
+		got, err := BuildMasofonBat(MasofonBatProject{`C:\Hash7\wizsql.prj`, server}, "digi.bat")
+		if err != nil {
+			t.Errorf("server %s refused: %v", server, err)
+		} else if !strings.Contains(string(got), ` /`+server+` -p"digi.bat"`) {
+			t.Errorf("server %s is not in the BAT as the registry names it:\n%s", server, got)
+		}
 	}
 }
