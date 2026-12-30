@@ -205,6 +205,9 @@ func longPathFor(p string, win bool) string {
 		}
 		out = append(out, seg)
 	}
+	if keep == 1 && len(out) == 1 {
+		return prefix + out[0] + `\` // a drive's root: \\?\C: without the backslash is the volume, not a folder
+	}
 	return prefix + strings.Join(out, `\`)
 }
 

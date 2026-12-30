@@ -316,7 +316,9 @@ type MasofonBatProject struct {
 	DatabaseInfo string
 }
 
-var databaseInfoRe = regexp.MustCompile(`^[A-Za-z0-9._\\]{1,128}(,[0-9]{1,5})?$`)
+// databaseInfoRe is a server name, its instance and port. A dash is part of many Windows host names; not first, where
+// has.exe could read it as an option.
+var databaseInfoRe = regexp.MustCompile(`^[A-Za-z0-9._\\][A-Za-z0-9._\\-]{0,127}(,[0-9]{1,5})?$`)
 
 // ErrNotSQLServerProject: the install's project is not wizsql.prj (Access or
 // Oracle installs are not supported).

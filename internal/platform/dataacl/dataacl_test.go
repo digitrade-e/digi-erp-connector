@@ -193,6 +193,9 @@ func TestLongPath(t *testing.T) {
 		`\\server\share\dir`:    `\\?\UNC\server\share\dir`,
 		`relative\x`:            `relative\x`,
 		`C:\ProgramData\a\..\x`: `\\?\C:\ProgramData\x`,
+		`C:\`:                   `\\?\C:\`,
+		`C:\.`:                  `\\?\C:\`,
+		`C:\x\..`:               `\\?\C:\`,
 	} {
 		if got := longPathFor(in, true); got != want {
 			t.Errorf("longPathFor(%q) = %q; want %q", in, got, want)
